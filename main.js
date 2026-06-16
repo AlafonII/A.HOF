@@ -85,6 +85,8 @@ const interactionState = {
   drawNegative: false,
   // Map of joint -> {ox,oy}: the span of band edge currently pinned to the cursor.
   pinned: null,
+  // Smart-alignment guide lines shown while Ctrl-dragging a circle.
+  alignGuides: [],
 };
 
 const renderState = {
@@ -176,6 +178,35 @@ function setup() {
 
   screenBoundsRect = { xMin: 0, xMax: width, yMin: 0, yMax: height };
   trashcan = { r: 150 };
+
+  // The canvas must fill its container. Because the grid layout can still be
+  // settling when setup() runs (the right panel reflows into place), the first
+  // measurement can be wrong — so keep the canvas in sync with its container
+  // via a ResizeObserver and on window resize.
+  if (window.ResizeObserver) {
+    new ResizeObserver(fitCanvasToContainer).observe(container);
+  }
+  fitCanvasToContainer();
+}
+
+// Resize the canvas to match its container, keeping all the size-derived state
+// (sketch dimensions, screen bounds, grid metrics) consistent.
+function fitCanvasToContainer() {
+  const container = document.getElementById("canvas");
+  if (!container) return;
+  const w = container.offsetWidth;
+  const h = container.offsetHeight;
+  if (w < 1 || h < 1) return;
+  if (w === width && h === height) return;
+  resizeCanvas(w, h);
+  sketchDimensions.width = width;
+  sketchDimensions.height = height;
+  screenBoundsRect = { xMin: 0, xMax: width, yMin: 0, yMax: height };
+  if (uiElements.offsetSlider) calculateGridParameters(2);
+}
+
+function windowResized() {
+  fitCanvasToContainer();
 }
 
 function draw() {
@@ -199,6 +230,7 @@ function draw() {
   drawPoles();
   drawRopes(ropeThickness);
   drawAssignments();
+  drawAlignGuides();
   drawCreatePoleCrosshair();
   drawSelectionBox();
   drawTrashcan();
@@ -843,6 +875,9 @@ function drawCreatePoleCrosshair() {
   if (interactionState.tool !== "circle") return;
   if (interactionState.newCircle) return; // already placing one
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+  // Over a selectable object the tool is "deactivated" — hide the ghost so it's
+  // clear no circle will be dropped here.
+  if (selectableAtPoint(mouseX, mouseY)) return;
 
   const s = snapPoint(mouseX, mouseY);
   noFill();
@@ -927,6 +962,21 @@ function drawAssignments() {
       ellipse(np.x, np.y, 5, 5);
     }
     outlineRope(rope, [...accent, 0.9], 2.5);
+  }
+  setLineDash([]);
+  noStroke();
+}
+
+// Dashed full-canvas guide lines shown while Ctrl-aligning a circle to others.
+function drawAlignGuides() {
+  if (!interactionState.alignGuides || interactionState.alignGuides.length === 0)
+    return;
+  setLineDash([4, 4]);
+  stroke(...currentColors.link, 0.7);
+  strokeWeight(1);
+  for (const g of interactionState.alignGuides) {
+    if (g.axis === "v") line(g.at, 0, g.at, height);
+    else line(0, g.at, width, g.at);
   }
   setLineDash([]);
   noStroke();
@@ -1422,8 +1472,32 @@ function ropeAtPoint(x, y, tol) {
   return best;
 }
 
-// Circle tool: drop a circle and start dragging to set its radius.
+// Is there a selectable object (a circle, a line point, or a line outline)
+// under (x,y)? Used so the Circle tool won't drop a circle behind something.
+function selectableAtPoint(x, y) {
+  for (let i = poles.length - 1; i >= 0; i--) {
+    const p = poles[i];
+    if (p.pos && dist(x, y, p.pos.x, p.pos.y) < p.radius + 5) return true;
+  }
+  const grab = poleSettings.defaultRadius * 0.45;
+  const grabSq = grab * grab;
+  for (const rope of ropes) {
+    for (const j of rope.joints) {
+      if (j.pos && distSq(x, y, j.pos.x, j.pos.y) < grabSq) return true;
+    }
+  }
+  if (ropeAtPoint(x, y, max(10, poleSettings.defaultRadius * 0.4))) return true;
+  return false;
+}
+
+// Circle tool: drop a circle and start dragging to set its radius. When the
+// cursor is over an existing selectable object the tool "deactivates" and falls
+// back to select/edit behaviour, so we never drop a circle behind something.
 function pressCircleTool() {
+  if (selectableAtPoint(mouseX, mouseY)) {
+    pressSelectTool();
+    return;
+  }
   const s = snapPoint(mouseX, mouseY);
   const pole = new Pole(s.x, s.y, poleSettings.defaultRadius);
   pole.isEnabled = true;
@@ -1505,6 +1579,23 @@ function pressSelectTool() {
   if (clicked) {
     selectedRope = null;
     for (const r of ropes) r.selected = false;
+    // Alt+click-drag duplicates the circle (same size) and drags the copy.
+    if (keyIsDown(ALT)) {
+      const dup = new Pole(clicked.pos.x, clicked.pos.y, clicked.radius);
+      dup.isEnabled = clicked.isEnabled;
+      dup.assignedRopeUid = clicked.assignedRopeUid;
+      dup.id = poles.length;
+      poles.push(dup);
+      selectedPoles = [dup];
+      dup.lastSelected = true;
+      textRadius = dup.radius;
+      interactionState.poleInteractionTarget = dup;
+      interactionState.poleDragOffset = p5.Vector.sub(
+        dup.pos,
+        createVector(mouseX, mouseY)
+      );
+      return;
+    }
     if (keyIsDown(SHIFT)) {
       const index = selectedPoles.indexOf(clicked);
       if (index > -1) selectedPoles.splice(index, 1);
@@ -1541,16 +1632,16 @@ function mouseDragged() {
 
   const tool = interactionState.tool;
 
-  // Circle tool: drag out the radius of the circle just placed.
-  if (tool === "circle") {
-    if (interactionState.newCircle) {
-      const c = interactionState.newCircle.pos;
-      interactionState.newCircle.radius = max(
-        poleSettings.minRadius,
-        dist(c.x, c.y, mouseX, mouseY)
-      );
-      textRadius = interactionState.newCircle.radius;
-    }
+  // Circle tool: drag out the radius of the circle just placed. If we didn't
+  // actually place one (cursor was over a selectable, so we delegated to
+  // select), fall through to the select-tool drag logic below.
+  if (tool === "circle" && interactionState.newCircle) {
+    const c = interactionState.newCircle.pos;
+    interactionState.newCircle.radius = max(
+      poleSettings.minRadius,
+      dist(c.x, c.y, mouseX, mouseY)
+    );
+    textRadius = interactionState.newCircle.radius;
     return;
   }
 
@@ -1583,12 +1674,44 @@ function mouseDragged() {
   if (interactionState.poleInteractionTarget && interactionState.poleDragOffset) {
     cursor(MOVE);
     interactionState.crosshairToggle = true;
-    const leadX = interactionState.poleInteractionTarget.pos.x;
-    const leadY = interactionState.poleInteractionTarget.pos.y;
+    const lead = interactionState.poleInteractionTarget;
+    const leadX = lead.pos.x;
+    const leadY = lead.pos.y;
     const snapped = snapPoint(
       mouseX + interactionState.poleDragOffset.x,
       mouseY + interactionState.poleDragOffset.y
     );
+    // Ctrl: Illustrator-style smart guides — snap the lead circle's centre to
+    // align horizontally / vertically with the nearest other circle.
+    interactionState.alignGuides = [];
+    if (keyIsDown(CONTROL)) {
+      const thresh = 8;
+      let bestX = null,
+        bestXd = thresh,
+        bestY = null,
+        bestYd = thresh;
+      for (const other of poles) {
+        if (selectedPoles.includes(other) || !other.pos) continue;
+        const dx = Math.abs(snapped.x - other.pos.x);
+        if (dx < bestXd) {
+          bestXd = dx;
+          bestX = other.pos.x;
+        }
+        const dy = Math.abs(snapped.y - other.pos.y);
+        if (dy < bestYd) {
+          bestYd = dy;
+          bestY = other.pos.y;
+        }
+      }
+      if (bestX != null) {
+        snapped.x = bestX;
+        interactionState.alignGuides.push({ axis: "v", at: bestX });
+      }
+      if (bestY != null) {
+        snapped.y = bestY;
+        interactionState.alignGuides.push({ axis: "h", at: bestY });
+      }
+    }
     const dX = snapped.x - leadX;
     const dY = snapped.y - leadY;
     for (const pole of selectedPoles) {
@@ -1629,14 +1752,15 @@ function mouseReleased() {
   interactionState.isDragging = false;
   hoverPoles = [];
 
+  interactionState.alignGuides = [];
+
   const tool = interactionState.tool;
 
-  // Circle tool: finalise the placed circle.
-  if (tool === "circle") {
-    if (interactionState.newCircle) {
-      interactionState.newCircle = null;
-      saveState();
-    }
+  // Circle tool: finalise the placed circle. If none was placed (delegated to
+  // select), fall through to the select-tool release logic.
+  if (tool === "circle" && interactionState.newCircle) {
+    interactionState.newCircle = null;
+    saveState();
     return;
   }
 
@@ -1790,13 +1914,48 @@ function keyPressed() {
   if (key === "[") loadFrame((currentFrameIndex - 1 + frames.length) % frames.length);
 }
 
+// How much one wheel notch changes a radius:
+//   Ctrl     -> ±1 unit (fine)
+//   grid on  -> ±1 grid unit (so the diameter steps by 2 grid units, staying
+//               grid-aligned)
+//   default  -> smooth
+function wheelRadiusStep(event) {
+  const dir = event.delta > 0 ? -1 : 1; // scroll up grows
+  if (keyIsDown(CONTROL)) return dir * 1;
+  if (interactionState.showGrid) return dir * gridSettings.cellSize;
+  return event.delta * -0.05;
+}
+
+// Keep a radius on the grid (multiple of a cell) when snapping is on and we're
+// not doing fine Ctrl steps.
+function applyGridRadius(r) {
+  if (interactionState.showGrid && !keyIsDown(CONTROL)) {
+    r = max(gridSettings.cellSize, round(r / gridSettings.cellSize) * gridSettings.cellSize);
+  }
+  return r;
+}
+
 function mouseWheel(event) {
   if (animation.playing) return;
-  // Resize the selected circle(s) with the scroll wheel.
+  const step = wheelRadiusStep(event);
+
+  // Circle tool: the wheel sizes the to-be-placed circle (and the one being
+  // dragged out, if mid-placement).
+  if (interactionState.tool === "circle") {
+    let r = applyGridRadius(poleSettings.defaultRadius + step);
+    r = constrain(r, poleSettings.minRadius, poleSettings.maxRadius);
+    poleSettings.defaultRadius = r;
+    if (interactionState.newCircle) {
+      interactionState.newCircle.radius = r;
+      textRadius = r;
+    }
+    return false;
+  }
+
+  // Otherwise resize the selected circle(s).
   if (selectedPoles.length > 0 && interactionState.tool !== "pen") {
-    const scrollAmount = event.delta * -0.05;
     for (const pole of selectedPoles) {
-      pole.radius = max(pole.radius + scrollAmount, poleSettings.minRadius);
+      pole.radius = max(applyGridRadius(pole.radius + step), poleSettings.minRadius);
       if (pole.lastSelected) textRadius = pole.radius;
     }
     return false;
