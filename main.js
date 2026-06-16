@@ -1235,6 +1235,7 @@ function initializeUI() {
 
   initBackgroundControls();
   initToolsAndExport();
+  initTooltips();
 
   uiElements.textSelectedPole = document.getElementById("textSelectedPole");
   uiElements.textSelectedMode = document.getElementById("textSelectedMode");
@@ -2245,6 +2246,95 @@ function dismissGifNotifications() {
       el.remove();
     }
   }
+}
+
+// --- Tooltips ---
+
+// One delayed, floating tooltip for every control with a data-tip attribute.
+// Tips for the side panel are assigned here by id so the markup stays clean;
+// the tool-palette buttons already carry their own data-tip.
+function initTooltips() {
+  const TIPS = {
+    "color-picker": "Colour for the selected shape (or new shapes)",
+    "draw-negative-toggle": "Draw new shapes as cut-outs (negative space)",
+    "ui-subtract": "Flip the selected line between solid and cut-out  (n)",
+    "ui-boost": "Tighten the selected line around its circles  (b)",
+    "threshold-slider": "Tension — how tightly lines shrink-wrap the circles",
+    "stroke-slider": "Line width of the shapes",
+    "grid-toggle": "Show the reference grid and snap to it  (g)",
+    "offset-slider": "Rows of pegs created by “fill peg grid”",
+    "chaos-slider": "Columns of pegs created by “fill peg grid”",
+    "ui-record": "Fill the canvas with a grid of pegs, centred on grid points",
+    "ui-clear-pegs": "Remove all pegs/circles (keeps the lines)",
+    "ui-bg-upload": "Upload a background image to trace over (never exported)",
+    "ui-bg-remove": "Remove the background reference image",
+    "bg-edit-toggle": "Move/resize the background — drag to move, scroll to resize",
+    "bg-snap-toggle": "Snap the background image to the grid while moving it",
+    "bg-opacity-slider": "Background image opacity",
+    "bg-scale-slider": "Background image size",
+    "ui-undo": "Undo the last change  (z)",
+    "ui-redo": "Redo  (y)",
+    "ui-reset": "Delete all lines (keeps the circles)",
+    "ui-save": "Save the whole construction to a .json project file",
+    "ui-open": "Open a .json project file",
+    "ui-frame-add": "Add a new animation board (keeps the current circles)",
+    "ui-frame-dup": "Duplicate the current board",
+    "ui-frame-remove": "Delete the current board",
+    "ui-play": "Play / stop the morph animation across boards  (space)",
+    "speed-slider": "How long each board-to-board morph takes",
+    "loop-toggle": "Loop the animation continuously",
+    "ui-export-open": "Open the export panel (SVG, GIF, video)",
+    "ui-export-svg": "Export the artwork as a static SVG",
+    "ui-export-gif": "Export the animation as an animated GIF",
+    "ui-export-video": "Export the animation as a .webm video",
+  };
+  for (const id in TIPS) {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute("data-tip", TIPS[id]);
+  }
+
+  const tip = document.createElement("div");
+  tip.className = "tooltip";
+  document.body.appendChild(tip);
+  let timer = null;
+  let current = null;
+
+  const hide = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    tip.classList.remove("show");
+    current = null;
+  };
+  const show = (el) => {
+    tip.textContent = el.getAttribute("data-tip") || "";
+    tip.classList.add("show");
+    const r = el.getBoundingClientRect();
+    const tr = tip.getBoundingClientRect();
+    let left = r.left + r.width / 2 - tr.width / 2;
+    let top = r.top - tr.height - 8;
+    if (top < 4) top = r.bottom + 8; // flip below if no room above
+    left = Math.max(6, Math.min(left, window.innerWidth - tr.width - 6));
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  };
+
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest && e.target.closest("[data-tip]");
+    if (!el || el === current) return;
+    hide();
+    current = el;
+    timer = setTimeout(() => {
+      if (current === el && el.getAttribute("data-tip")) show(el);
+    }, 450);
+  });
+  document.addEventListener("mouseout", (e) => {
+    const el = e.target.closest && e.target.closest("[data-tip]");
+    if (el && el === current) hide();
+  });
+  document.addEventListener("mousedown", hide, true);
+  window.addEventListener("scroll", hide, true);
 }
 
 // --- Background reference image ---
