@@ -243,15 +243,18 @@ function toggleGrid(force) {
 // Snaps a point to the grid when the grid is on; otherwise returns it untouched.
 function snapPoint(x, y) {
   if (!interactionState.showGrid) return { x, y };
-  const offsetX = gridParams.paddingHorizontal % gridSettings.cellSize;
-  const offsetY = gridParams.paddingVertical % gridSettings.cellSize;
+  return snapToGrid(x, y);
+}
+
+// Unconditional snap to the reference grid (ignores whether the grid is shown).
+// Used to align generated peg centres to grid intersections.
+function snapToGrid(x, y) {
+  const cell = gridSettings.cellSize;
+  const offsetX = gridParams.paddingHorizontal % cell;
+  const offsetY = gridParams.paddingVertical % cell;
   return {
-    x:
-      round((x - offsetX) / gridSettings.cellSize) * gridSettings.cellSize +
-      offsetX,
-    y:
-      round((y - offsetY) / gridSettings.cellSize) * gridSettings.cellSize +
-      offsetY,
+    x: round((x - offsetX) / cell) * cell + offsetX,
+    y: round((y - offsetY) / cell) * cell + offsetY,
   };
 }
 
@@ -1362,9 +1365,11 @@ function initializePoles() {
   const gp = calculateGridParameters();
   for (let r = 0; r < gp.gridRows; r++) {
     for (let c = 0; c < gp.gridCols; c++) {
-      let x = gp.paddingHorizontal + c * gp.cellSize;
-      let y = gp.paddingVertical + r * gp.cellSize;
-      addPole(x, y);
+      const x = gp.paddingHorizontal + c * gp.cellSize;
+      const y = gp.paddingVertical + r * gp.cellSize;
+      // Land each peg centre exactly on a snap-grid intersection.
+      const s = snapToGrid(x, y);
+      addPole(s.x, s.y);
     }
   }
   commitFrame();
