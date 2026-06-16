@@ -140,11 +140,14 @@ class Rope {
           offset.setMag(pole.radius);
           joint.pos = p5.Vector.add(pole.pos, offset);
 
-          // Reflect the joint's velocity
+          // Remove only the inward velocity component so the joint slides
+          // cleanly along the surface. A restitution > 1 here used to ADD
+          // energy on contact, which made the wrap jitter and spike; 1.0 is a
+          // stable inelastic stop.
           let normal = offset.copy().normalize();
           let vn = joint.vel.dot(normal);
           if (vn < 0) {
-            joint.vel.sub(p5.Vector.mult(normal, vn * 1.8)); // 1.8 is the coefficient of restitution
+            joint.vel.sub(p5.Vector.mult(normal, vn * 1.0));
           }
         }
       }
@@ -156,6 +159,42 @@ class Rope {
         screenBounds.yMax
       );
     }
+  }
+
+  // Gentle neighbour-averaging pass that removes kinks/spikes from the parts of
+  // the outline spanning open space, while leaving joints that are touching a
+  // circle (so the wrap stays tight) and any joint being dragged untouched.
+  smoothOutline(currentPoles) {
+    const js = this.joints;
+    const m = js.length;
+    if (m < 5) return;
+    const factor = 0.16;
+    const touching = (j) => {
+      for (const p of currentPoles) {
+        if (!p.isEnabled) continue;
+        if (p.assignedRopeUid != null && p.assignedRopeUid !== this.uid) continue;
+        if (p5.Vector.dist(j.pos, p.pos) <= p.radius + 1.5) return true;
+      }
+      return false;
+    };
+    const next = new Array(m);
+    for (let i = 0; i < m; i++) {
+      const j = js[i];
+      const pinned = interactionState.pinned && interactionState.pinned.has(j);
+      if (pinned || touching(j)) {
+        next[i] = { x: j.pos.x, y: j.pos.y };
+        continue;
+      }
+      const prev = js[(i - 1 + m) % m].pos;
+      const nxt = js[(i + 1) % m].pos;
+      const mx = (prev.x + nxt.x) / 2;
+      const my = (prev.y + nxt.y) / 2;
+      next[i] = {
+        x: j.pos.x + (mx - j.pos.x) * factor,
+        y: j.pos.y + (my - j.pos.y) * factor,
+      };
+    }
+    for (let i = 0; i < m; i++) js[i].pos.set(next[i].x, next[i].y);
   }
 
   draw(g) {

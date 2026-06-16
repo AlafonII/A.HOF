@@ -840,6 +840,8 @@ function updatePhysics(currentTension) {
   for (let s = 0; s < ropeSettings.numSubsteps; s++) {
     for (let rope of ropes) rope.updatePhysics(poles, screenBoundsRect);
   }
+  // One light smoothing pass per frame to keep the wrap clean and spike-free.
+  for (let rope of ropes) rope.smoothOutline(poles);
 }
 
 function drawPoles() {
@@ -999,52 +1001,25 @@ function drawSelectionBox() {
   noStroke();
 }
 
+// Delete target in the BOTTOM-LEFT corner. Shown whenever a line point is being
+// dragged (any tool); dropping a line here deletes it.
 function drawTrashcan() {
-  if (
-    interactionState.currentMode === "rope" &&
-    interactionState.draggedJoint
-  ) {
-    let alpha = map(
-      dist(mouseX, mouseY, sketchDimensions.height, sketchDimensions.width),
-      0,
-      sqrt(
-        sketchDimensions.height * sketchDimensions.height +
-          sketchDimensions.width * sketchDimensions.width
-      ),
-      1.0,
-      0.25
-    );
-    fill(...currentColors.textMain, alpha / 4);
-    strokeWeight(1);
-    if (!interactionState.isDraggingOverTrashcan) {
-      setLineDash([3, 3]);
-      stroke(...currentColors.link, alpha);
-      ellipse(sketchDimensions.width, sketchDimensions.height, trashcan.r);
-      setLineDash([0]);
-      noStroke();
-      drawCross(
-        sketchDimensions.width - 30,
-        sketchDimensions.height - 30,
-        15,
-        1,
-        45
-      );
-    } else {
-      setLineDash([3, 3]);
-      stroke(...currentColors.link, alpha);
-      ellipse(sketchDimensions.width, sketchDimensions.height, trashcan.r);
-      setLineDash([0]);
-      noStroke();
-      fill(...currentColors.link, alpha);
-      drawCross(
-        sketchDimensions.width - 30,
-        sketchDimensions.height - 30,
-        30,
-        1,
-        45
-      );
-    }
-  }
+  if (!interactionState.draggedJoint) return;
+  const cx = 0;
+  const cy = sketchDimensions.height;
+  const over = interactionState.isDraggingOverTrashcan;
+  const alpha = over ? 0.95 : 0.5;
+
+  setLineDash([3, 3]);
+  stroke(...currentColors.link, alpha);
+  fill(...currentColors.link, over ? 0.18 : 0.05);
+  strokeWeight(1);
+  ellipse(cx, cy, trashcan.r);
+  setLineDash([]);
+  noStroke();
+  fill(...currentColors.link, alpha);
+  // An X mark inside the corner area.
+  drawCross(cx + 34, cy - 34, over ? 26 : 16, 1, 45);
 }
 
 function updateUIText() {
@@ -1510,14 +1485,65 @@ function pressCircleTool() {
   textRadius = pole.radius;
 }
 
-// Pen tool: always begin a fresh trace (editing existing lines is the Select
-// tool's job).
+// Pen tool: if the cursor is over an existing line's outline, grab it and drag
+// it (same as the Select tool — e.g. to pull it over another circle). Otherwise
+// begin a fresh trace.
 function pressPenTool() {
+  const hovered = ropeAtPoint(
+    mouseX,
+    mouseY,
+    max(12, poleSettings.defaultRadius * 0.5)
+  );
+  if (hovered) {
+    const joint = nearestJointOf(hovered, mouseX, mouseY);
+    if (joint) {
+      beginJointDrag(hovered, joint);
+      return;
+    }
+  }
   selectedRope = null;
   selectedPoles = [];
   for (const r of ropes) r.selected = false;
   interactionState.isDrawingRope = true;
   currentRopePoints = [createVector(mouseX, mouseY)];
+}
+
+// Grabs a rope joint for dragging: selects the rope and pins a short span
+// around the joint so a region of the line follows the cursor smoothly.
+// Shared by the Select tool (edit points) and the Pen tool (grab an outline).
+function beginJointDrag(rope, joint) {
+  selectedRope = rope;
+  selectedPoles = [];
+  for (const r of ropes) r.selected = r === rope;
+  interactionState.draggedJoint = joint;
+  const js = rope.joints;
+  const m = js.length;
+  const idx = js.indexOf(joint);
+  const base = joint.pos;
+  const span = m > 8 ? 2 : 0;
+  interactionState.pinned = new Map();
+  for (let k = -span; k <= span; k++) {
+    const j = js[(((idx + k) % m) + m) % m];
+    interactionState.pinned.set(j, { ox: j.pos.x - base.x, oy: j.pos.y - base.y });
+  }
+  if (uiElements.colorPicker) {
+    uiElements.colorPicker.value = hsbToHex(rope.color || currentColors.textMain);
+  }
+}
+
+// Nearest joint of a rope to (x,y).
+function nearestJointOf(rope, x, y) {
+  let best = null;
+  let bestSq = Infinity;
+  for (const j of rope.joints) {
+    if (!j.pos) continue;
+    const d = distSq(x, y, j.pos.x, j.pos.y);
+    if (d < bestSq) {
+      bestSq = d;
+      best = j;
+    }
+  }
+  return best;
 }
 
 // Select tool: grab a line point to edit, else select/move a circle, else
@@ -1541,25 +1567,7 @@ function pressSelectTool() {
     }
   }
   if (closestJoint) {
-    selectedRope = hitRope;
-    selectedPoles = [];
-    for (const r of ropes) r.selected = r === hitRope;
-    interactionState.draggedJoint = closestJoint;
-    // Pin a short span around the grabbed point so a region of the line moves
-    // smoothly, not a single spike.
-    const js = hitRope.joints;
-    const m = js.length;
-    const idx = js.indexOf(closestJoint);
-    const base = closestJoint.pos;
-    const span = m > 8 ? 2 : 0;
-    interactionState.pinned = new Map();
-    for (let k = -span; k <= span; k++) {
-      const j = js[(((idx + k) % m) + m) % m];
-      interactionState.pinned.set(j, { ox: j.pos.x - base.x, oy: j.pos.y - base.y });
-    }
-    if (uiElements.colorPicker) {
-      uiElements.colorPicker.value = hsbToHex(hitRope.color || currentColors.textMain);
-    }
+    beginJointDrag(hitRope, closestJoint);
     return;
   }
 
@@ -1645,9 +1653,11 @@ function mouseDragged() {
     return;
   }
 
-  // Pen tool: keep appending points to the traced path.
-  if (tool === "pen") {
-    if (interactionState.isDrawingRope && currentRopePoints.length > 0) {
+  // Pen tool while tracing: keep appending points to the path. (If the pen
+  // grabbed an existing outline instead, draggedJoint is set and we fall
+  // through to the shared line-drag logic below.)
+  if (tool === "pen" && interactionState.isDrawingRope) {
+    if (currentRopePoints.length > 0) {
       const cur = createVector(mouseX, mouseY);
       const last = currentRopePoints[currentRopePoints.length - 1];
       if (distSq(cur.x, cur.y, last.x, last.y) > ropeSettings.minDrawDistSq) {
@@ -1657,14 +1667,11 @@ function mouseDragged() {
     return;
   }
 
-  // Select tool.
-  // Editing a line point: the actual move happens in Rope.updatePhysics (pinned
-  // joints follow the cursor); here we only watch for a drag onto the trashcan.
+  // Dragging a line point (Select tool, or Pen grabbing an outline): the actual
+  // move happens in Rope.updatePhysics (pinned joints follow the cursor); here
+  // we only watch for a drag onto the bottom-left trashcan to delete it.
   if (interactionState.draggedJoint) {
-    if (
-      dist(mouseX, mouseY, sketchDimensions.width, sketchDimensions.height) <
-      trashcan.r / 2
-    ) {
+    if (dist(mouseX, mouseY, 0, sketchDimensions.height) < trashcan.r / 2) {
       interactionState.isDraggingOverTrashcan = true;
     }
     return;
@@ -1764,9 +1771,13 @@ function mouseReleased() {
     return;
   }
 
-  // Pen tool: turn the traced path into a shrink-wrapping line.
-  if (tool === "pen") {
-    if (interactionState.isDrawingRope && currentRopePoints.length >= 2) {
+  // Pen tool while tracing: turn the path into a shrink-wrapping line — but
+  // only if it actually wraps at least one circle. A line traced over empty
+  // space attaches to nothing and is discarded. (If the pen was dragging an
+  // existing outline instead, isDrawingRope is false and we fall through.)
+  if (tool === "pen" && interactionState.isDrawingRope) {
+    const pts = currentRopePoints.map((p) => ({ x: p.x, y: p.y }));
+    if (pts.length >= 2 && loopWrapsAnyPole(pts, poles)) {
       const newRope = new Rope(
         ropes.length,
         currentRopePoints,
