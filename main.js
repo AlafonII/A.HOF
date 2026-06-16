@@ -1963,6 +1963,11 @@ function exportGif() {
     animation.exporting = false;
     animation.loop = prevLoop;
     stopAnimation();
+    // p5's saveGif leaves a "Done. Downloading your GIF" notice on screen that
+    // never clears itself — sweep it shortly after (a few times, since the
+    // final message appears slightly after the promise resolves).
+    dismissGifNotifications();
+    [400, 1200, 2500].forEach((ms) => setTimeout(dismissGifNotifications, ms));
   };
 
   try {
@@ -1970,6 +1975,23 @@ function exportGif() {
   } catch (e) {
     restore();
     alert("GIF export failed in this browser. Try the video export instead.");
+  }
+}
+
+// Removes p5's leftover GIF progress / "Downloading your GIF" notification
+// element. Matches p5's exact wording so it can never hit our own UI.
+function dismissGifNotifications() {
+  const els = document.body.querySelectorAll("*");
+  for (const el of els) {
+    if (el.children.length > 1) continue; // only the small notice, not a wrapper
+    const t = (el.textContent || "").trim().toLowerCase();
+    if (
+      t.startsWith("saving gif") ||
+      t.includes("downloading your gif") ||
+      (t.includes("gif") && t.includes("%"))
+    ) {
+      el.remove();
+    }
   }
 }
 
