@@ -10,8 +10,27 @@ let hoverPoles = [];
 let currentRopePoints = [];
 let selectedRope;
 
+// Signature of whatever the contextual top bar is currently showing, so we only
+// rebuild its DOM when the selection actually changes (and don't clobber a field
+// the user is typing into).
+let ctxSignature = null;
+
 // Colour applied to newly drawn shapes (HSB). Updated by the colour picker.
 let activeColor = null;
+
+// Monotonic source of stable Rope uids (see Rope.uid). Never reused, so
+// circle→stroke assignments stay valid across reindexing, undo and save/load.
+let ropeUidSeq = 1;
+function nextRopeUid() {
+  return ropeUidSeq++;
+}
+// After loading a project or restoring state, make sure new ropes won't collide
+// with uids that already exist.
+function reserveRopeUids(usedUids) {
+  for (const u of usedUids) {
+    if (typeof u === "number" && u >= ropeUidSeq) ropeUidSeq = u + 1;
+  }
+}
 
 // --- Settings ---
 const ropeSettings = {
@@ -22,7 +41,7 @@ const ropeSettings = {
 };
 
 const poleSettings = {
-  defaultRadius: 55,
+  defaultRadius: 40,
   minRadius: 5,
   maxRadius: 200,
 };
@@ -30,7 +49,7 @@ const poleSettings = {
 const gridSettings = {
   rows: 5,
   cols: 5,
-  cellSize: 10,
+  cellSize: 25,
 };
 
 const sketchDimensions = {
@@ -41,7 +60,14 @@ const sketchDimensions = {
 // --- Interaction State ---
 const interactionState = {
   modes: ["rope", "pole_adjust"],
-  currentMode: "rope",
+  currentMode: "pole_adjust",
+  // Active palette tool: "select" | "circle" | "pen". currentMode is derived
+  // from this (pen -> rope draw bg, otherwise pole-adjust styling).
+  tool: "select",
+  // Whether the reference/snap grid is shown.
+  showGrid: false,
+  // The circle currently being dragged out by the Circle tool (radius drag).
+  newCircle: null,
   draggedJoint: null,
   poleInteractionTarget: null,
   poleDragOffset: null,
@@ -61,9 +87,12 @@ const interactionState = {
   pinned: null,
 };
 
+// Transient highlight shown on a stroke just after it receives an assignment.
+const assignFlash = { uid: null, until: 0 };
+
 const renderState = {
   ropeRenderModes: ["wireframe", "fill"],
-  currentRopeRenderModeIndex: 0,
+  currentRopeRenderModeIndex: 1,
 };
 
 // --- Animation State ---
@@ -136,16 +165,17 @@ function setup() {
 
   initializeUI();
 
-  // Create the very first frame, then fill it with a default grid of poles.
+  // Start with a single empty board — a blank canvas you can just start drawing
+  // on (place circles, trace lines). The peg grid is opt-in.
   frames = [createFrame()];
   currentFrameIndex = 0;
   poles = frames[0].poles;
   ropes = frames[0].ropes;
-  initializePoles();
   saveState(); // Save empty stage
 
   calculateGridParameters(2);
   rebuildFrameStrip();
+  setTool("select");
 
   screenBoundsRect = { xMin: 0, xMax: width, yMin: 0, yMax: height };
   trashcan = { r: 150 };
@@ -171,10 +201,356 @@ function draw() {
   updatePhysics(currentTension);
   drawPoles();
   drawRopes(ropeThickness);
+  drawAssignments();
   drawCreatePoleCrosshair();
   drawSelectionBox();
   drawTrashcan();
   updateUIText();
+  updateContextBar();
+}
+
+// --- Tools, grid & contextual bar ---
+
+// Switches the active palette tool. currentMode is derived so the existing
+// pole/rope draw + styling logic keeps working unchanged.
+function setTool(tool) {
+  interactionState.tool = tool;
+  interactionState.currentMode = tool === "pen" ? "rope" : "pole_adjust";
+
+  // Drop any in-flight interaction so tools don't bleed into each other.
+  interactionState.draggedJoint = null;
+  interactionState.pinned = null;
+  interactionState.isDrawingRope = false;
+  currentRopePoints = [];
+  interactionState.newCircle = null;
+  interactionState.poleInteractionTarget = null;
+  interactionState.poleDragOffset = null;
+  interactionState.isDraggingSelection = false;
+
+  document.querySelectorAll(".tool-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tool === tool);
+  });
+  updateContextBar();
+}
+
+// Show/hide the reference + snap grid. They move together: showing the grid
+// turns on snapping, hiding it returns to fully free placement.
+function toggleGrid(force) {
+  const on = typeof force === "boolean" ? force : !interactionState.showGrid;
+  interactionState.showGrid = on;
+  interactionState.snapModeEnabled = on;
+  const cb = document.getElementById("grid-toggle");
+  if (cb) cb.checked = on;
+}
+
+// Snaps a point to the grid when the grid is on; otherwise returns it untouched.
+function snapPoint(x, y) {
+  if (!interactionState.showGrid) return { x, y };
+  const offsetX = gridParams.paddingHorizontal % gridSettings.cellSize;
+  const offsetY = gridParams.paddingVertical % gridSettings.cellSize;
+  return {
+    x:
+      round((x - offsetX) / gridSettings.cellSize) * gridSettings.cellSize +
+      offsetX,
+    y:
+      round((y - offsetY) / gridSettings.cellSize) * gridSettings.cellSize +
+      offsetY,
+  };
+}
+
+// --- Contextual top toolbar ---
+
+// A stable string describing what the bar should show. Only when it changes do
+// we rebuild the DOM (so typing in a numeric field isn't interrupted).
+function contextSignature() {
+  // Stroke list + tool are part of the signature so the assignment dropdown and
+  // assign-mode hint rebuild when ropes are added/removed or the tool changes.
+  const ropeSig = ropes.map((r) => r.uid).join(",");
+  if (selectedPoles.length === 1)
+    return (
+      "circle:" +
+      poles.indexOf(selectedPoles[0]) +
+      ":" +
+      interactionState.tool +
+      ":[" +
+      ropeSig +
+      "]"
+    );
+  if (selectedPoles.length === 2) return "circles2:" + interactionState.tool;
+  if (selectedPoles.length > 1) return "circles:" + selectedPoles.length;
+  if (selectedRope) return "line:" + ropes.indexOf(selectedRope);
+  return "tool:" + interactionState.tool;
+}
+
+// <option> list for the circle→stroke assignment dropdown.
+function strokeOptionsHTML(selectedUid) {
+  let html =
+    '<option value="">all strokes</option>';
+  for (let i = 0; i < ropes.length; i++) {
+    const uid = ropes[i].uid;
+    html +=
+      '<option value="' +
+      uid +
+      '"' +
+      (uid === selectedUid ? " selected" : "") +
+      ">line " +
+      (i + 1) +
+      "</option>";
+  }
+  return html;
+}
+
+// Signed angle (degrees, 0–360) of the vector a→b, measured clockwise from the
+// +x axis in screen space (y down). Uses Math.* so it's independent of p5's
+// angleMode (the sketch runs in DEGREES).
+function angleBetween(a, b) {
+  let deg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+  if (deg < 0) deg += 360;
+  return deg;
+}
+
+function contextHTML() {
+  if (selectedPoles.length === 1) {
+    const p = selectedPoles[0];
+    let html =
+      '<span class="ctx-chip ctx-title">Circle</span>' +
+      '<span class="ctx-chip"><label>r</label><input class="ctx-input" id="ctx-r" type="number" min="' +
+      poleSettings.minRadius +
+      '" step="1" value="' +
+      round(p.radius) +
+      '"></span>' +
+      '<span class="ctx-chip"><label>x</label><input class="ctx-input" id="ctx-x" type="number" step="1" value="' +
+      round(p.pos.x) +
+      '"></span>' +
+      '<span class="ctx-chip"><label>y</label><input class="ctx-input" id="ctx-y" type="number" step="1" value="' +
+      round(p.pos.y) +
+      '"></span>' +
+      '<span class="ctx-chip"><label>line</label><select class="ctx-input ctx-stroke" id="ctx-stroke">' +
+      strokeOptionsHTML(p.assignedRopeUid) +
+      "</select></span>" +
+      '<span class="ctx-chip"><label>snap</label><input id="ctx-snap" type="checkbox"' +
+      (interactionState.showGrid ? " checked" : "") +
+      "></span>";
+    if (interactionState.tool === "assign")
+      html +=
+        '<span class="ctx-chip ctx-hint">now click a line to bind</span>';
+    return html;
+  }
+  if (selectedPoles.length === 2) {
+    const a = selectedPoles[0].pos;
+    const b = selectedPoles[1].pos;
+    return (
+      '<span class="ctx-chip ctx-title">2 circles</span>' +
+      '<span class="ctx-chip"><label>∠</label><input class="ctx-input" id="ctx-angle" type="number" step="0.5" value="' +
+      angleBetween(a, b).toFixed(1) +
+      '"><span class="ctx-unit">°</span></span>' +
+      '<span class="ctx-chip"><label>dist</label><input class="ctx-input" id="ctx-dist" type="number" min="0" step="1" value="' +
+      round(dist(a.x, a.y, b.x, b.y)) +
+      '"></span>' +
+      '<span class="ctx-chip ctx-hint">angle &amp; gap from 1st to 2nd</span>'
+    );
+  }
+  if (selectedPoles.length > 1) {
+    return (
+      '<span class="ctx-chip ctx-title">' +
+      selectedPoles.length +
+      " circles</span>" +
+      '<span class="ctx-chip">scroll to resize · drag to move</span>'
+    );
+  }
+  if (selectedRope) {
+    return (
+      '<span class="ctx-chip ctx-title">Line</span>' +
+      '<span class="ctx-chip">drag its points to edit · (n) negative · (b) boost</span>'
+    );
+  }
+  const tips = {
+    select: "Select — click a circle or a line point to edit it",
+    circle: "Circle — click to place, drag out to set the radius",
+    pen: "Trace — drag to draw a line that shrink-wraps around the circles",
+    assign: "Assign — click a circle, then click a line to bind them",
+  };
+  return '<span class="ctx-chip">' + (tips[interactionState.tool] || "") + "</span>";
+}
+
+function wireContextInputs() {
+  const r = document.getElementById("ctx-r");
+  const x = document.getElementById("ctx-x");
+  const y = document.getElementById("ctx-y");
+  if (r)
+    r.addEventListener("change", () => {
+      const p = selectedPoles[0];
+      if (!p) return;
+      p.radius = max(poleSettings.minRadius, parseFloat(r.value) || poleSettings.minRadius);
+      textRadius = p.radius;
+      saveState();
+    });
+  if (x)
+    x.addEventListener("change", () => {
+      const p = selectedPoles[0];
+      if (!p) return;
+      p.pos.x = parseFloat(x.value) || 0;
+      saveState();
+    });
+  if (y)
+    y.addEventListener("change", () => {
+      const p = selectedPoles[0];
+      if (!p) return;
+      p.pos.y = parseFloat(y.value) || 0;
+      saveState();
+    });
+
+  // Circle → stroke assignment.
+  const stroke = document.getElementById("ctx-stroke");
+  if (stroke)
+    stroke.addEventListener("change", () => {
+      const v = stroke.value;
+      const uid = v === "" ? null : parseInt(v, 10);
+      for (const p of selectedPoles) p.assignedRopeUid = uid;
+      saveState();
+    });
+
+  // Per-circle snap toggle mirrors the global grid/snap state.
+  const snap = document.getElementById("ctx-snap");
+  if (snap)
+    snap.addEventListener("change", () => toggleGrid(snap.checked));
+
+  // Two-circle angle / distance: reposition the 2nd circle relative to the 1st.
+  const angle = document.getElementById("ctx-angle");
+  const distInput = document.getElementById("ctx-dist");
+  const reposition = () => {
+    if (selectedPoles.length !== 2) return;
+    const a = selectedPoles[0].pos;
+    const b = selectedPoles[1].pos;
+    const ang =
+      angle && angle.value !== "" ? parseFloat(angle.value) : angleBetween(a, b);
+    const d =
+      distInput && distInput.value !== ""
+        ? max(0, parseFloat(distInput.value))
+        : dist(a.x, a.y, b.x, b.y);
+    const rad = (ang * Math.PI) / 180;
+    b.x = a.x + d * Math.cos(rad);
+    b.y = a.y + d * Math.sin(rad);
+    saveState();
+  };
+  if (angle) angle.addEventListener("change", reposition);
+  if (distInput) distInput.addEventListener("change", reposition);
+}
+
+function setFieldIfBlurred(id, val) {
+  const el = document.getElementById(id);
+  if (el && document.activeElement !== el) el.value = val;
+}
+
+function refreshContextValues() {
+  if (selectedPoles.length === 1) {
+    const p = selectedPoles[0];
+    setFieldIfBlurred("ctx-r", round(p.radius));
+    setFieldIfBlurred("ctx-x", round(p.pos.x));
+    setFieldIfBlurred("ctx-y", round(p.pos.y));
+    const stroke = document.getElementById("ctx-stroke");
+    if (stroke && document.activeElement !== stroke)
+      stroke.value = p.assignedRopeUid == null ? "" : String(p.assignedRopeUid);
+    const snap = document.getElementById("ctx-snap");
+    if (snap && document.activeElement !== snap)
+      snap.checked = interactionState.showGrid;
+  } else if (selectedPoles.length === 2) {
+    const a = selectedPoles[0].pos;
+    const b = selectedPoles[1].pos;
+    setFieldIfBlurred("ctx-angle", angleBetween(a, b).toFixed(1));
+    setFieldIfBlurred("ctx-dist", round(dist(a.x, a.y, b.x, b.y)));
+  }
+}
+
+function updateContextBar() {
+  const bar = document.getElementById("context-bar");
+  if (!bar) return;
+  const sig = contextSignature();
+  if (sig !== ctxSignature) {
+    ctxSignature = sig;
+    bar.innerHTML = contextHTML();
+    wireContextInputs();
+  } else {
+    refreshContextValues();
+  }
+}
+
+// --- Tools + export panel wiring ---
+
+function initToolsAndExport() {
+  document.querySelectorAll(".tool-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setTool(btn.dataset.tool));
+  });
+
+  const gridToggle = document.getElementById("grid-toggle");
+  if (gridToggle) {
+    gridToggle.checked = interactionState.showGrid;
+    gridToggle.addEventListener("change", () => toggleGrid(gridToggle.checked));
+  }
+  addClickHandler("ui-clear-pegs", clearPegs);
+
+  addClickHandler("ui-export-open", toggleExportPanel);
+  addClickHandler("ui-export-close", closeExportPanel);
+  addClickHandler("ui-export-svg", exportSVGActive);
+  addClickHandler("ui-export-gif", () => {
+    closeExportPanel();
+    exportGif();
+  });
+  addClickHandler("ui-export-video", () => {
+    closeExportPanel();
+    exportVideo();
+  });
+
+  // Click anywhere outside the export control closes the panel.
+  document.addEventListener("click", (e) => {
+    const panel = document.getElementById("export-panel");
+    if (!panel || panel.hidden) return;
+    if (!e.target.closest(".topbar-right")) closeExportPanel();
+  });
+}
+
+function openExportPanel() {
+  const panel = document.getElementById("export-panel");
+  if (!panel) return;
+  updateExportAvailability();
+  panel.hidden = false;
+  const btn = document.getElementById("ui-export-open");
+  if (btn) btn.classList.add("is-open");
+}
+
+function closeExportPanel() {
+  const panel = document.getElementById("export-panel");
+  if (panel) panel.hidden = true;
+  const btn = document.getElementById("ui-export-open");
+  if (btn) btn.classList.remove("is-open");
+}
+
+function toggleExportPanel() {
+  const panel = document.getElementById("export-panel");
+  if (!panel) return;
+  if (panel.hidden) openExportPanel();
+  else closeExportPanel();
+}
+
+// GIF/Video only make sense when there's an animation to capture (grid tab with
+// at least two boards). SVG is always available.
+function updateExportAvailability() {
+  const gifBtn = document.getElementById("ui-export-gif");
+  const vidBtn = document.getElementById("ui-export-video");
+  const note = document.getElementById("export-note");
+  const hasAnimation = frames.length >= 2;
+  if (gifBtn) gifBtn.disabled = !hasAnimation;
+  if (vidBtn) vidBtn.disabled = !hasAnimation;
+  if (note) {
+    note.textContent = hasAnimation
+      ? ""
+      : "Add a second board (Animation panel) to export a GIF/video.";
+  }
+}
+
+function exportSVGActive() {
+  closeExportPanel();
+  exportAsSVG();
 }
 
 // --- Frame Management ---
@@ -460,41 +836,20 @@ function morphPair(a, b, t) {
 
 // --- Drawing Functions ---
 function handleBackground() {
-  if (
-    interactionState.snapModeEnabled &&
-    interactionState.currentMode === "pole_adjust"
-  ) {
-    // Draw continuous grid lines
-    setLineDash([]);
-    stroke(...currentColors.bgMuted, 1);
-    strokeWeight(0.25);
-    let startX = gridParams.paddingHorizontal % gridSettings.cellSize;
-    let startY = gridParams.paddingVertical % gridSettings.cellSize;
-    for (let x = startX; x < width; x += gridSettings.cellSize) {
-      line(x, 0, x, height);
-    }
-    for (let y = startY; y < height; y += gridSettings.cellSize) {
-      line(0, y, width, y);
-    }
-    noStroke();
-  } else if (interactionState.currentMode === "pole_adjust") {
-    background(...currentColors.textMain, 0.025);
-    // Draw grid dots
-    fill(...currentColors.bgMuted, 1);
-    noStroke();
-    const dotDiameter = 2;
-
-    // Adjust the starting position for grid dots
-    let startX = gridParams.paddingHorizontal % gridSettings.cellSize;
-    let startY = gridParams.paddingVertical % gridSettings.cellSize;
-
-    // Draw grid dots
-    for (let x = startX; x < width; x += gridSettings.cellSize) {
-      for (let y = startY; y < height; y += gridSettings.cellSize) {
-        ellipse(x, y, dotDiameter, dotDiameter);
-      }
-    }
+  if (!interactionState.showGrid) return;
+  // Reference + snap grid (only shown when the grid is toggled on).
+  setLineDash([]);
+  stroke(...currentColors.bgMuted, 1);
+  strokeWeight(0.5);
+  const startX = gridParams.paddingHorizontal % gridSettings.cellSize;
+  const startY = gridParams.paddingVertical % gridSettings.cellSize;
+  for (let x = startX; x < width; x += gridSettings.cellSize) {
+    line(x, 0, x, height);
   }
+  for (let y = startY; y < height; y += gridSettings.cellSize) {
+    line(0, y, width, y);
+  }
+  noStroke();
 }
 
 function updatePhysics(currentTension) {
@@ -531,31 +886,133 @@ function drawRopes(ropeThickness) {
   }
 }
 
+// Circle-tool preview: a dashed ghost of the circle you'd drop, plus a small
+// crosshair, snapped to the grid when it's on.
 function drawCreatePoleCrosshair() {
-  if (
-    keyIsDown(CONTROL) &&
-    interactionState.currentMode === "pole_adjust" &&
-    !interactionState.crosshairToggle
-  ) {
-    cursor(CROSS);
-    noStroke();
-    fill(color(...currentColors.textMain, 0.15));
-    if (interactionState.snapModeEnabled) {
-      let offsetX = gridParams.paddingHorizontal % gridSettings.cellSize;
-      let offsetY = gridParams.paddingVertical % gridSettings.cellSize;
-      let targetMousePosX =
-        round((mouseX - offsetX) / gridSettings.cellSize) *
-          gridSettings.cellSize +
-        offsetX;
-      let targetMousePosY =
-        round((mouseY - offsetY) / gridSettings.cellSize) *
-          gridSettings.cellSize +
-        offsetY;
-      drawCross(targetMousePosX, targetMousePosY, 0.5, 3000, 0);
-    } else {
-      drawCross(mouseX, mouseY, 0.5, 3000, 0);
+  if (interactionState.tool !== "circle") return;
+  if (interactionState.newCircle) return; // already placing one
+  if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+
+  const s = snapPoint(mouseX, mouseY);
+  noFill();
+  setLineDash([4, 4]);
+  stroke(...currentColors.link, 0.5);
+  strokeWeight(1);
+  ellipse(s.x, s.y, poleSettings.defaultRadius * 2, poleSettings.defaultRadius * 2);
+  setLineDash([]);
+  stroke(...currentColors.link, 0.7);
+  line(s.x - 6, s.y, s.x + 6, s.y);
+  line(s.x, s.y - 6, s.x, s.y + 6);
+  noStroke();
+}
+
+function ropeByUid(uid) {
+  for (const r of ropes) if (r.uid === uid) return r;
+  return null;
+}
+
+// Nearest point on a rope's outline to (x,y), as {x,y}.
+function nearestPointOnRope(rope, x, y) {
+  let best = null;
+  let bestSq = Infinity;
+  const js = rope.joints;
+  for (let i = 0; i < js.length; i++) {
+    const a = js[i].pos;
+    const b = js[(i + 1) % js.length].pos;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 0 ? ((x - a.x) * dx + (y - a.y) * dy) / lenSq : 0;
+    t = constrain(t, 0, 1);
+    const cx = a.x + t * dx;
+    const cy = a.y + t * dy;
+    const dSq = distSq(x, y, cx, cy);
+    if (dSq < bestSq) {
+      bestSq = dSq;
+      best = { x: cx, y: cy };
     }
   }
+  return best;
+}
+
+// Traces a rope's smooth outline as a stroke-only overlay (used to highlight an
+// assigned / targeted stroke without disturbing its fill).
+function outlineRope(rope, col, weight) {
+  const js = rope.joints;
+  if (!js || js.length < 2) return;
+  noFill();
+  stroke(...col);
+  strokeWeight(weight);
+  setLineDash([]);
+  beginShape();
+  curveVertex(js[js.length - 1].pos.x, js[js.length - 1].pos.y);
+  for (const j of js) curveVertex(j.pos.x, j.pos.y);
+  curveVertex(js[0].pos.x, js[0].pos.y);
+  curveVertex(js[1].pos.x, js[1].pos.y);
+  endShape(CLOSE);
+}
+
+// Visualises circle→stroke bindings: highlights the assigned stroke of any
+// selected circle, draws a connector between them, shows the Assign tool's drop
+// target under the cursor, and the brief post-assignment flash.
+function drawAssignments() {
+  if (animation.playing) return;
+  const accent = currentColors.link;
+
+  // Strokes to highlight, with intensity.
+  const highlight = new Map(); // uid -> alpha
+  const addHi = (uid, a) => {
+    if (uid == null) return;
+    highlight.set(uid, max(highlight.get(uid) || 0, a));
+  };
+
+  // Selected circles' assigned strokes + connectors.
+  for (const p of selectedPoles) {
+    if (p.assignedRopeUid == null) continue;
+    const rope = ropeByUid(p.assignedRopeUid);
+    if (!rope) continue;
+    addHi(rope.uid, 0.9);
+    const np = nearestPointOnRope(rope, p.pos.x, p.pos.y);
+    if (np) {
+      setLineDash([4, 4]);
+      stroke(...accent, 0.55);
+      strokeWeight(1.2);
+      line(p.pos.x, p.pos.y, np.x, np.y);
+      setLineDash([]);
+      noStroke();
+      fill(...accent, 0.8);
+      ellipse(np.x, np.y, 5, 5);
+    }
+  }
+
+  // Assign tool: light up the stroke under the cursor as a drop target.
+  if (
+    interactionState.tool === "assign" &&
+    selectedPoles.length > 0 &&
+    mouseX >= 0 &&
+    mouseX <= width &&
+    mouseY >= 0 &&
+    mouseY <= height
+  ) {
+    const target = ropeAtPoint(
+      mouseX,
+      mouseY,
+      max(14, poleSettings.defaultRadius * 0.5)
+    );
+    if (target) addHi(target.uid, 1.0);
+  }
+
+  // Post-assignment flash.
+  if (assignFlash.uid != null && millis() < assignFlash.until) {
+    addHi(assignFlash.uid, 1.0);
+  }
+
+  for (const [uid, a] of highlight) {
+    const rope = ropeByUid(uid);
+    if (rope) outlineRope(rope, [...accent, a], 2.5);
+  }
+  setLineDash([]);
+  noStroke();
 }
 
 function drawSelectionBox() {
@@ -625,60 +1082,62 @@ function drawTrashcan() {
 
 function updateUIText() {
   if (animation.playing) {
-    uiElements.textSelectedMode.textContent = " ANIMATION PLAYING";
+    uiElements.textSelectedMode.textContent = "ANIMATION PLAYING";
     uiElements.textSelectedInfo.innerHTML =
-      "Morphing board to board. <br/> Press play/space to stop.";
-    uiElements.textSelectedStatus.innerHTML = " <br/> ";
+      "Morphing board to board. Press space to stop.";
+    uiElements.textSelectedStatus.innerHTML = "";
     uiElements.textSelectedMeta.innerHTML = "Boards: " + frames.length;
     uiElements.textSelectedSnap.innerHTML = "";
+    uiElements.textSelectedPole.innerHTML = "";
+    uiElements.textSelectedWireframe.innerHTML = "";
     return;
   }
 
-  if (interactionState.currentMode === "pole_adjust") {
-    uiElements.textSelectedMode.textContent = " POLE ADJUSTMENT MODE";
-    if (selectedPoles.length > 0) {
-      let ids = selectedPoles.map((p) => p.id).join(", ");
-      uiElements.textSelectedStatus.innerHTML = selectedPoles[0].isEnabled
-        ? " ('d') to toggle <span class=\"text-link\"> ON  </span>"
-        : "<span class=\"\"> ('d') to toggle OFF  </span>";
-      uiElements.textSelectedMeta.innerHTML =
-        "Adjust radius with your scroll wheel <br/> Radius: " +
-        textRadius.toFixed(3) +
-        "<br/>  Selected Pole(s): " +
-        ids;
-    } else {
-      uiElements.textSelectedMeta.innerHTML = " ";
-      uiElements.textSelectedStatus.innerHTML = " <br/> ";
-    }
-    uiElements.textSelectedInfo.innerHTML =
-      "Click pole to select. <br> Shift+Click to multi select <br/> del/backspace to delete <br/> Ctrl+Click to create Pole  ";
-    uiElements.textSelectedSnap.innerHTML =
-      "('s') Snap to Grid: " +
-      (interactionState.snapModeEnabled
-        ? '<span class="text-link"> ON  </span>'
-        : '<span class=""> OFF  </span>');
+  const toolNames = {
+    select: "SELECT / EDIT",
+    circle: "CIRCLE",
+    pen: "TRACE LINE",
+    assign: "ASSIGN",
+  };
+  const toolInfo = {
+    select:
+      "Click a circle to select it, drag to move, scroll to resize. Drag a line's points to reshape it.",
+    circle:
+      "Click to drop a circle; drag out to set its radius. Place as many as you like.",
+    pen: "Drag to trace a line. It shrink-wraps around the circles, like the grid version.",
+    assign:
+      "Click a circle, then click a line to bind them. A bound circle only bends its line.",
+  };
+
+  uiElements.textSelectedMode.textContent = toolNames[interactionState.tool] || "";
+  uiElements.textSelectedInfo.innerHTML = toolInfo[interactionState.tool] || "";
+  uiElements.textSelectedSnap.innerHTML =
+    "Grid: " +
+    (interactionState.showGrid
+      ? '<span class="text-link">ON</span>'
+      : "OFF");
+
+  if (selectedPoles.length > 0) {
+    uiElements.textSelectedStatus.innerHTML =
+      "Selected circle(s): " + selectedPoles.length;
+    uiElements.textSelectedMeta.innerHTML =
+      "Radius: " + textRadius.toFixed(1) + " · del to remove";
+  } else if (selectedRope) {
+    uiElements.textSelectedStatus.innerHTML = "Line selected";
+    uiElements.textSelectedMeta.innerHTML =
+      "(n) negative · (b) boost · arrows to nudge · del to remove";
   } else {
-    uiElements.textSelectedMode.innerHTML = "DRAWING MODE";
-    uiElements.textSelectedInfo.innerHTML =
-      "Draw rope around the dots. Click a shape to select it, then recolour, subtract or boost it. <br/>";
-    uiElements.textSelectedSnap.innerHTML = selectedRope
-      ? "Shape selected — ('n') negative · ('b') boost · arrows to shift"
-      : "Grab a shape and drag it to the bottom-right to delete it.";
-    uiElements.textSelectedStatus.innerHTML = " <br/> ";
-    uiElements.textSelectedPole.innerHTML = "    ";
+    uiElements.textSelectedStatus.innerHTML = "";
     uiElements.textSelectedMeta.innerHTML =
       "Board " + (currentFrameIndex + 1) + " of " + frames.length;
   }
-  if (
-    renderState.ropeRenderModes[renderState.currentRopeRenderModeIndex] ===
+  uiElements.textSelectedPole.innerHTML = "";
+  uiElements.textSelectedWireframe.innerHTML =
+    "(w) wireframe: " +
+    (renderState.ropeRenderModes[renderState.currentRopeRenderModeIndex] ===
     "wireframe"
-  ) {
-    uiElements.textSelectedWireframe.innerHTML =
-      "('w') to toggle wireframe: " + '<span class="text-link"> ON </span>';
-  } else {
-    uiElements.textSelectedWireframe.innerHTML =
-      "('w') to toggle wireframe: " + "<span > OFF </span>";
-  }
+      ? '<span class="text-link">ON</span>'
+      : "OFF");
 }
 
 // --- UI Initialization ---
@@ -700,15 +1159,15 @@ function initializeUI() {
     document.querySelector(".threshhold-output").textContent =
       uiElements.thresholdSlider.value;
   });
+  // Rows/cols only configure the peg-grid generator; it's applied on demand via
+  // the "fill peg grid" button, not on every slider nudge.
   uiElements.offsetSlider.addEventListener("input", () => {
     document.querySelector(".offset-output").textContent =
       uiElements.offsetSlider.value;
-    resetGrid();
   });
   uiElements.chaosSlider.addEventListener("input", () => {
     document.querySelector(".chaos-output").textContent =
       uiElements.chaosSlider.value;
-    resetGrid();
   });
   uiElements.strokeSlider.addEventListener("input", () => {
     document.querySelector(".stroke-output").textContent =
@@ -759,9 +1218,27 @@ function initializeUI() {
 
   document.getElementById("ui-reset").addEventListener("click", clearRopes);
   document.getElementById("ui-record").addEventListener("click", resetGrid);
-  document.getElementById("ui-download").addEventListener("click", exportAsSVG);
   document.getElementById("ui-undo").addEventListener("click", undoLastAction);
   document.getElementById("ui-redo").addEventListener("click", redoLastAction);
+
+  // Project save / open.
+  addClickHandler("ui-save", saveProject);
+  addClickHandler("ui-open", openProjectFile);
+  const projectFile = document.getElementById("project-file");
+  if (projectFile)
+    projectFile.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          loadProject(JSON.parse(reader.result));
+        } catch (err) {
+          alert("Couldn't read that project file.");
+        }
+      };
+      reader.readAsText(file);
+    });
 
   // Frame controls
   addClickHandler("ui-frame-add", addFrame);
@@ -773,9 +1250,7 @@ function initializeUI() {
   addClickHandler("ui-subtract", toggleSubtractSelected);
   addClickHandler("ui-boost", boostSelected);
 
-  // Animation export
-  addClickHandler("ui-export-video", exportVideo);
-  addClickHandler("ui-export-gif", exportGif);
+  initToolsAndExport();
 
   uiElements.textSelectedPole = document.getElementById("textSelectedPole");
   uiElements.textSelectedMode = document.getElementById("textSelectedMode");
@@ -921,7 +1396,17 @@ function redoLastAction() {
   }
 }
 
+// When a stroke is removed, any circle bound to it falls back to affecting all
+// strokes so it doesn't silently stop bending anything.
+function releaseAssignments(ropeUid, poleList) {
+  const list = poleList || poles;
+  for (const p of list) {
+    if (p.assignedRopeUid === ropeUid) p.assignedRopeUid = null;
+  }
+}
+
 function clearRopes() {
+  for (const p of poles) p.assignedRopeUid = null;
   ropes = [];
   selectedRope = null;
   commitFrame();
@@ -933,6 +1418,15 @@ function clearRopes() {
 function resetGrid() {
   calculateGridParameters();
   initializePoles();
+  saveState();
+}
+
+// Remove every peg/circle on the current board (keeps the drawn lines).
+function clearPegs() {
+  poles = [];
+  selectedPoles = [];
+  commitFrame();
+  saveState();
 }
 
 function addPole(x, y) {
@@ -970,137 +1464,214 @@ function initializePoles() {
 function mousePressed() {
   if (animation.playing) return;
   if (mouseButton !== LEFT) return;
-  if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) {
+  if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+
+  const tool = interactionState.tool;
+  if (tool === "circle") return pressCircleTool();
+  if (tool === "pen") return pressPenTool();
+  if (tool === "assign") return pressAssignTool();
+  pressSelectTool();
+}
+
+// Squared distance from (px,py) to segment (ax,ay)-(bx,by).
+function distToSegmentSq(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  let t = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0;
+  t = constrain(t, 0, 1);
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  return distSq(px, py, cx, cy);
+}
+
+// Returns the rope whose outline passes closest to (x,y) within `tol` px, or
+// null. Used by the Assign tool and stroke-picking.
+function ropeAtPoint(x, y, tol) {
+  const tolSq = tol * tol;
+  let best = null;
+  let bestSq = Infinity;
+  for (const rope of ropes) {
+    const js = rope.joints;
+    if (!js || js.length < 2) continue;
+    for (let i = 0; i < js.length; i++) {
+      const a = js[i].pos;
+      const b = js[(i + 1) % js.length].pos;
+      const dSq = distToSegmentSq(x, y, a.x, a.y, b.x, b.y);
+      if (dSq < tolSq && dSq < bestSq) {
+        bestSq = dSq;
+        best = rope;
+      }
+    }
+  }
+  return best;
+}
+
+// Assign tool: first click a circle (or several with shift) to choose what to
+// bind, then click a stroke to assign those circles to it. Clicking empty space
+// clears the selection.
+function pressAssignTool() {
+  // What's under the cursor: the topmost circle and the nearest stroke.
+  let circleHit = null;
+  for (let i = poles.length - 1; i >= 0; i--) {
+    const pole = poles[i];
+    if (!pole.pos) continue;
+    if (dist(mouseX, mouseY, pole.pos.x, pole.pos.y) < pole.radius + 5) {
+      circleHit = pole;
+      break;
+    }
+  }
+  const ropeHit = ropeAtPoint(
+    mouseX,
+    mouseY,
+    max(14, poleSettings.defaultRadius * 0.5)
+  );
+
+  // Strokes hug their circles, so a click often lands on both. Once a circle is
+  // picked, a click on a stroke means "bind here" — unless it's a *different*
+  // circle, which means "re-pick that one instead".
+  const clickingPicked = circleHit && selectedPoles.includes(circleHit);
+  if (ropeHit && selectedPoles.length > 0 && (!circleHit || clickingPicked)) {
+    for (const p of selectedPoles) p.assignedRopeUid = ropeHit.uid;
+    flashRope(ropeHit);
+    saveState();
     return;
   }
 
-  // --- Rope Mode Mouse Press ---
-  if (interactionState.currentMode === "rope") {
-    let minDistSq = Infinity;
-    let closestJoint = null;
-    let grabRadius = poleSettings.defaultRadius * 0.5;
-    let grabRadiusSq = grabRadius * grabRadius;
-
+  // Otherwise pick a circle as the assignment source.
+  if (circleHit) {
     selectedRope = null;
-    for (let rope of ropes) {
-      rope.selected = false;
-    }
-
-    for (let rope of ropes) {
-      for (let joint of rope.joints) {
-        if (!joint.pos) continue;
-        let dSq = distSq(mouseX, mouseY, joint.pos.x, joint.pos.y);
-        if (dSq < grabRadiusSq && dSq < minDistSq) {
-          minDistSq = dSq;
-          closestJoint = joint;
-          selectedRope = rope;
-        }
-      }
-    }
-
-    interactionState.draggedJoint = closestJoint;
-    interactionState.pinned = null;
-
-    if (interactionState.draggedJoint) {
-      // Pin a short span of the band centred on the grabbed joint so you drag an
-      // edge (not a single spike) — this drapes over a new peg and wraps it.
-      if (selectedRope) {
-        const js = selectedRope.joints;
-        const m = js.length;
-        const idx = js.indexOf(closestJoint);
-        const base = closestJoint.pos;
-        const span = m > 8 ? 2 : 0;
-        interactionState.pinned = new Map();
-        for (let k = -span; k <= span; k++) {
-          const j = js[((idx + k) % m + m) % m];
-          interactionState.pinned.set(j, {
-            ox: j.pos.x - base.x,
-            oy: j.pos.y - base.y,
-          });
-        }
-      }
-      if (selectedRope) {
-        selectedRope.selected = true;
-        // Reflect the selected shape's colour in the picker.
-        if (uiElements.colorPicker) {
-          uiElements.colorPicker.value = hsbToHex(
-            selectedRope.color || currentColors.textMain
-          );
-        }
-      }
+    for (const r of ropes) r.selected = false;
+    if (keyIsDown(SHIFT)) {
+      const idx = selectedPoles.indexOf(circleHit);
+      if (idx > -1) selectedPoles.splice(idx, 1);
+      else selectedPoles.push(circleHit);
     } else {
-      interactionState.isDrawingRope = true;
-      currentRopePoints = [createVector(mouseX, mouseY)];
+      selectedPoles = [circleHit];
+    }
+    circleHit.lastSelected = true;
+    return;
+  }
+
+  // Empty space: clear the working selection.
+  selectedPoles = [];
+}
+
+// Brief highlight when a stroke receives an assignment.
+function flashRope(rope) {
+  assignFlash.uid = rope ? rope.uid : null;
+  assignFlash.until = millis() + 600;
+}
+
+// Circle tool: drop a circle and start dragging to set its radius.
+function pressCircleTool() {
+  const s = snapPoint(mouseX, mouseY);
+  const pole = new Pole(s.x, s.y, poleSettings.defaultRadius);
+  pole.isEnabled = true;
+  pole.id = poles.length;
+  poles.push(pole);
+  interactionState.newCircle = pole;
+  selectedPoles = [pole];
+  selectedRope = null;
+  for (const r of ropes) r.selected = false;
+  textRadius = pole.radius;
+}
+
+// Pen tool: always begin a fresh trace (editing existing lines is the Select
+// tool's job).
+function pressPenTool() {
+  selectedRope = null;
+  selectedPoles = [];
+  for (const r of ropes) r.selected = false;
+  interactionState.isDrawingRope = true;
+  currentRopePoints = [createVector(mouseX, mouseY)];
+}
+
+// Select tool: grab a line point to edit, else select/move a circle, else
+// start a marquee.
+function pressSelectTool() {
+  // 1) A line point (rope joint) within grab range.
+  let minDistSq = Infinity;
+  let closestJoint = null;
+  let hitRope = null;
+  const grab = poleSettings.defaultRadius * 0.45;
+  const grabSq = grab * grab;
+  for (const rope of ropes) {
+    for (const joint of rope.joints) {
+      if (!joint.pos) continue;
+      const dSq = distSq(mouseX, mouseY, joint.pos.x, joint.pos.y);
+      if (dSq < grabSq && dSq < minDistSq) {
+        minDistSq = dSq;
+        closestJoint = joint;
+        hitRope = rope;
+      }
     }
   }
-  // --- Pole Adjust Mode Mouse Press ---
-  else if (interactionState.currentMode === "pole_adjust") {
-    let clickedOnPole = null;
-
-    for (let i = poles.length - 1; i >= 0; i--) {
-      let pole = poles[i];
-      pole.lastSelected = false;
-      if (!pole.pos) continue;
-      if (dist(mouseX, mouseY, pole.pos.x, pole.pos.y) < pole.radius + 5) {
-        clickedOnPole = pole;
-        pole.lastSelected = true;
-        textRadius = pole.radius;
-        break;
-      }
+  if (closestJoint) {
+    selectedRope = hitRope;
+    selectedPoles = [];
+    for (const r of ropes) r.selected = r === hitRope;
+    interactionState.draggedJoint = closestJoint;
+    // Pin a short span around the grabbed point so a region of the line moves
+    // smoothly, not a single spike.
+    const js = hitRope.joints;
+    const m = js.length;
+    const idx = js.indexOf(closestJoint);
+    const base = closestJoint.pos;
+    const span = m > 8 ? 2 : 0;
+    interactionState.pinned = new Map();
+    for (let k = -span; k <= span; k++) {
+      const j = js[(((idx + k) % m) + m) % m];
+      interactionState.pinned.set(j, { ox: j.pos.x - base.x, oy: j.pos.y - base.y });
     }
+    if (uiElements.colorPicker) {
+      uiElements.colorPicker.value = hsbToHex(hitRope.color || currentColors.textMain);
+    }
+    return;
+  }
 
-    if (clickedOnPole) {
-      if (keyIsDown(SHIFT)) {
-        const index = selectedPoles.indexOf(clickedOnPole);
-        if (index > -1) {
-          selectedPoles.splice(index, 1);
-        } else {
-          selectedPoles.push(clickedOnPole);
-        }
-        interactionState.poleInteractionTarget = null;
-        interactionState.poleDragOffset = null;
-      } else {
-        if (!selectedPoles.includes(clickedOnPole)) {
-          selectedPoles = [clickedOnPole];
-        }
-        interactionState.poleInteractionTarget = clickedOnPole;
-        interactionState.poleDragOffset = p5.Vector.sub(
-          clickedOnPole.pos,
-          createVector(mouseX, mouseY)
-        );
-      }
-    } else {
-      if (!keyIsDown(SHIFT)) {
-        selectedPoles = [];
-      }
+  // 2) A circle (topmost first).
+  let clicked = null;
+  for (let i = poles.length - 1; i >= 0; i--) {
+    const pole = poles[i];
+    pole.lastSelected = false;
+    if (!pole.pos) continue;
+    if (dist(mouseX, mouseY, pole.pos.x, pole.pos.y) < pole.radius + 5) {
+      clicked = pole;
+      pole.lastSelected = true;
+      textRadius = pole.radius;
+      break;
+    }
+  }
+  if (clicked) {
+    selectedRope = null;
+    for (const r of ropes) r.selected = false;
+    if (keyIsDown(SHIFT)) {
+      const index = selectedPoles.indexOf(clicked);
+      if (index > -1) selectedPoles.splice(index, 1);
+      else selectedPoles.push(clicked);
       interactionState.poleInteractionTarget = null;
       interactionState.poleDragOffset = null;
-
-      if (!interactionState.isDragging) {
-        interactionState.selectionStartX = mouseX;
-        interactionState.selectionStartY = mouseY;
-        interactionState.isDraggingSelection = true;
-      }
-
-      if (keyIsDown(CONTROL)) {
-        if (interactionState.snapModeEnabled) {
-          let offsetX = gridParams.paddingHorizontal % gridSettings.cellSize;
-          let offsetY = gridParams.paddingVertical % gridSettings.cellSize;
-          let targetMousePosX =
-            round((mouseX - offsetX) / gridSettings.cellSize) *
-              gridSettings.cellSize +
-            offsetX;
-          let targetMousePosY =
-            round((mouseY - offsetY) / gridSettings.cellSize) *
-              gridSettings.cellSize +
-            offsetY;
-          addPole(targetMousePosX, targetMousePosY);
-        } else {
-          addPole(mouseX, mouseY);
-        }
-      }
+    } else {
+      if (!selectedPoles.includes(clicked)) selectedPoles = [clicked];
+      interactionState.poleInteractionTarget = clicked;
+      interactionState.poleDragOffset = p5.Vector.sub(
+        clicked.pos,
+        createVector(mouseX, mouseY)
+      );
     }
+    return;
   }
+
+  // 3) Empty space: deselect and start a marquee.
+  if (!keyIsDown(SHIFT)) selectedPoles = [];
+  selectedRope = null;
+  for (const r of ropes) r.selected = false;
+  interactionState.poleInteractionTarget = null;
+  interactionState.poleDragOffset = null;
+  interactionState.selectionStartX = mouseX;
+  interactionState.selectionStartY = mouseY;
+  interactionState.isDraggingSelection = true;
 }
 
 function mouseDragged() {
@@ -1109,106 +1680,83 @@ function mouseDragged() {
   interactionState.isDraggingOverTrashcan = false;
   interactionState.isDragging = true;
 
-  // --- Rope Mode Mouse Drag ---
-  if (interactionState.currentMode === "rope") {
-    if (interactionState.draggedJoint) {
-      if (
-        dist(mouseX, mouseY, sketchDimensions.width, sketchDimensions.height) <
-        trashcan.r / 2
-      ) {
-        interactionState.isDraggingOverTrashcan = true;
-      }
-    } else if (interactionState.isDrawingRope && currentRopePoints.length > 0) {
-      let currentPoint = createVector(mouseX, mouseY);
-      let lastPoint = currentRopePoints[currentRopePoints.length - 1];
-      if (
-        distSq(currentPoint.x, currentPoint.y, lastPoint.x, lastPoint.y) >
-        ropeSettings.minDrawDistSq
-      ) {
-        currentRopePoints.push(currentPoint);
+  const tool = interactionState.tool;
+
+  // Circle tool: drag out the radius of the circle just placed.
+  if (tool === "circle") {
+    if (interactionState.newCircle) {
+      const c = interactionState.newCircle.pos;
+      interactionState.newCircle.radius = max(
+        poleSettings.minRadius,
+        dist(c.x, c.y, mouseX, mouseY)
+      );
+      textRadius = interactionState.newCircle.radius;
+    }
+    return;
+  }
+
+  // Pen tool: keep appending points to the traced path.
+  if (tool === "pen") {
+    if (interactionState.isDrawingRope && currentRopePoints.length > 0) {
+      const cur = createVector(mouseX, mouseY);
+      const last = currentRopePoints[currentRopePoints.length - 1];
+      if (distSq(cur.x, cur.y, last.x, last.y) > ropeSettings.minDrawDistSq) {
+        currentRopePoints.push(cur);
       }
     }
+    return;
   }
-  // --- Pole Adjust Mode Mouse Drag ---
-  else if (
-    interactionState.currentMode === "pole_adjust" &&
-    interactionState.poleInteractionTarget &&
-    interactionState.poleDragOffset
-  ) {
+
+  // Select tool.
+  // Editing a line point: the actual move happens in Rope.updatePhysics (pinned
+  // joints follow the cursor); here we only watch for a drag onto the trashcan.
+  if (interactionState.draggedJoint) {
+    if (
+      dist(mouseX, mouseY, sketchDimensions.width, sketchDimensions.height) <
+      trashcan.r / 2
+    ) {
+      interactionState.isDraggingOverTrashcan = true;
+    }
+    return;
+  }
+
+  // Moving selected circles.
+  if (interactionState.poleInteractionTarget && interactionState.poleDragOffset) {
     cursor(MOVE);
     interactionState.crosshairToggle = true;
-
-    const leaderOriginalX = interactionState.poleInteractionTarget.pos.x;
-    const leaderOriginalY = interactionState.poleInteractionTarget.pos.y;
-    let newLeaderRawX = mouseX + interactionState.poleDragOffset.x;
-    let newLeaderRawY = mouseY + interactionState.poleDragOffset.y;
-    let finalNewLeaderX, finalNewLeaderY;
-
-    if (interactionState.snapModeEnabled) {
-      let offsetX = gridParams.paddingHorizontal % gridSettings.cellSize;
-      let offsetY = gridParams.paddingVertical % gridSettings.cellSize;
-      finalNewLeaderX =
-        round((newLeaderRawX - offsetX) / gridSettings.cellSize) *
-          gridSettings.cellSize +
-        offsetX;
-      finalNewLeaderY =
-        round((newLeaderRawY - offsetY) / gridSettings.cellSize) *
-          gridSettings.cellSize +
-        offsetY;
-    } else {
-      finalNewLeaderX = newLeaderRawX;
-      finalNewLeaderY = newLeaderRawY;
+    const leadX = interactionState.poleInteractionTarget.pos.x;
+    const leadY = interactionState.poleInteractionTarget.pos.y;
+    const snapped = snapPoint(
+      mouseX + interactionState.poleDragOffset.x,
+      mouseY + interactionState.poleDragOffset.y
+    );
+    const dX = snapped.x - leadX;
+    const dY = snapped.y - leadY;
+    for (const pole of selectedPoles) {
+      pole.pos.x += dX;
+      pole.pos.y += dY;
     }
-
-    const deltaX = finalNewLeaderX - leaderOriginalX;
-    const deltaY = finalNewLeaderY - leaderOriginalY;
-
-    if (selectedPoles && selectedPoles.length > 0) {
-      for (let i = 0; i < selectedPoles.length; i++) {
-        const pole = selectedPoles[i];
-        pole.pos.x += deltaX;
-        pole.pos.y += deltaY;
-      }
-    }
+    return;
   }
 
-  // --- Bounding Box Selection ---
-  if (
-    interactionState.currentMode === "pole_adjust" &&
-    interactionState.isDraggingSelection
-  ) {
+  // Marquee selection.
+  if (interactionState.isDraggingSelection) {
     interactionState.selectionEndX = mouseX;
     interactionState.selectionEndY = mouseY;
-    let rX = min(
-      interactionState.selectionStartX,
-      interactionState.selectionEndX
-    );
-    let rY = min(
-      interactionState.selectionStartY,
-      interactionState.selectionEndY
-    );
-    let rW = abs(
-      interactionState.selectionStartX - interactionState.selectionEndX
-    );
-    let rH = abs(
-      interactionState.selectionStartY - interactionState.selectionEndY
-    );
-
-    if (!keyIsDown(SHIFT)) {
-      selectedPoles = [];
-    }
+    const rX = min(interactionState.selectionStartX, mouseX);
+    const rY = min(interactionState.selectionStartY, mouseY);
+    const rW = abs(interactionState.selectionStartX - mouseX);
+    const rH = abs(interactionState.selectionStartY - mouseY);
+    if (!keyIsDown(SHIFT)) selectedPoles = [];
     hoverPoles = [];
-
-    for (let pole of poles) {
+    for (const pole of poles) {
       if (
         pole.pos.x >= rX &&
         pole.pos.x <= rX + rW &&
         pole.pos.y >= rY &&
         pole.pos.y <= rY + rH
       ) {
-        if (!hoverPoles.includes(pole)) {
-          hoverPoles.push(pole);
-        }
+        if (!hoverPoles.includes(pole)) hoverPoles.push(pole);
       }
     }
   }
@@ -1218,96 +1766,88 @@ function mouseReleased() {
   if (animation.playing) return;
   if (mouseButton !== LEFT) return;
   cursor(ARROW);
-  if (interactionState.crosshairToggle) {
-    interactionState.crosshairToggle = false;
-  }
-  if (interactionState.isDragging) {
-    interactionState.isDragging = false;
-  }
+  interactionState.crosshairToggle = false;
+  interactionState.isDragging = false;
   hoverPoles = [];
 
-  // --- Bounding Box Selection Logic ---
-  if (interactionState.isDraggingSelection) {
-    interactionState.selectionEndX = mouseX;
-    interactionState.isDraggingSelection = false;
-    let rX = min(
-      interactionState.selectionStartX,
-      interactionState.selectionEndX
-    );
-    let rY = min(
-      interactionState.selectionStartY,
-      interactionState.selectionEndY
-    );
-    let rW = abs(
-      interactionState.selectionStartX - interactionState.selectionEndX
-    );
-    let rH = abs(
-      interactionState.selectionStartY - interactionState.selectionEndY
-    );
+  const tool = interactionState.tool;
 
-    if (!keyIsDown(SHIFT)) {
-      selectedPoles = [];
+  // Circle tool: finalise the placed circle.
+  if (tool === "circle") {
+    if (interactionState.newCircle) {
+      interactionState.newCircle = null;
+      saveState();
     }
+    return;
+  }
 
-    for (let pole of poles) {
+  // Pen tool: turn the traced path into a shrink-wrapping line.
+  if (tool === "pen") {
+    if (interactionState.isDrawingRope && currentRopePoints.length >= 2) {
+      const newRope = new Rope(
+        ropes.length,
+        currentRopePoints,
+        parseFloat(uiElements.thresholdSlider.value),
+        0.97
+      );
+      newRope.color = activeColor ? [...activeColor] : null;
+      newRope.inverted = interactionState.drawNegative;
+      if (newRope.joints && newRope.joints.length > 0) {
+        ropes.push(newRope);
+        selectedRope = newRope;
+        newRope.selected = true;
+        saveStateIfCalm();
+      }
+    }
+    interactionState.isDrawingRope = false;
+    currentRopePoints = [];
+    return;
+  }
+
+  // Select tool.
+  // Finished editing a line point (or dropped it on the trashcan to delete).
+  if (interactionState.draggedJoint) {
+    if (interactionState.isDraggingOverTrashcan) {
+      for (let i = ropes.length - 1; i >= 0; i--) {
+        if (ropes[i].joints.includes(interactionState.draggedJoint)) {
+          releaseAssignments(ropes[i].uid);
+          ropes.splice(i, 1);
+          for (let j = i; j < ropes.length; j++) ropes[j].id = j;
+          break;
+        }
+      }
+      selectedRope = null;
+    }
+    interactionState.draggedJoint = null;
+    interactionState.pinned = null;
+    interactionState.isDraggingOverTrashcan = false;
+    saveStateIfCalm();
+    return;
+  }
+
+  // Finished a marquee selection.
+  if (interactionState.isDraggingSelection) {
+    interactionState.isDraggingSelection = false;
+    const rX = min(interactionState.selectionStartX, mouseX);
+    const rY = min(interactionState.selectionStartY, mouseY);
+    const rW = abs(interactionState.selectionStartX - mouseX);
+    const rH = abs(interactionState.selectionStartY - mouseY);
+    if (!keyIsDown(SHIFT)) selectedPoles = [];
+    for (const pole of poles) {
       if (
         pole.pos.x >= rX &&
         pole.pos.x <= rX + rW &&
         pole.pos.y >= rY &&
         pole.pos.y <= rY + rH
       ) {
-        if (!selectedPoles.includes(pole)) {
-          selectedPoles.push(pole);
-        }
+        if (!selectedPoles.includes(pole)) selectedPoles.push(pole);
       }
     }
   }
 
-  // --- Rope Deleting and Drawing ---
-  if (interactionState.currentMode === "rope") {
-    if (
-      interactionState.draggedJoint &&
-      interactionState.isDraggingOverTrashcan
-    ) {
-      for (let i = ropes.length - 1; i >= 0; i--) {
-        if (ropes[i].joints.includes(interactionState.draggedJoint)) {
-          ropes.splice(i, 1);
-          for (let j = i; j < ropes.length; j++) ropes[j].id = j;
-          break;
-        }
-      }
-      saveStateIfCalm();
-    } else if (interactionState.isDrawingRope) {
-      // Only keep the loop if it actually wraps at least one peg. A loop drawn
-      // in empty space would just collapse into a meaningless wiggle, so we
-      // drop it entirely.
-      if (
-        currentRopePoints.length >= 2 &&
-        loopWrapsAnyPole(currentRopePoints, poles)
-      ) {
-        let newRope = new Rope(
-          ropes.length,
-          currentRopePoints,
-          parseFloat(uiElements.thresholdSlider.value),
-          0.97
-        );
-        // New shapes adopt the currently active colour.
-        newRope.color = activeColor ? [...activeColor] : null;
-        // In "draw negative" mode the new shape is a hole from the start, so you
-        // can simply draw the region you want to subtract.
-        newRope.inverted = interactionState.drawNegative;
-        if (newRope.joints && newRope.joints.length > 0) {
-          ropes.push(newRope);
-          saveStateIfCalm();
-        }
-      }
-    }
-    interactionState.isDrawingRope = false;
-    currentRopePoints = [];
-    interactionState.draggedJoint = null;
-    interactionState.pinned = null;
-    interactionState.isDraggingOverTrashcan = false;
-  } else if (interactionState.currentMode === "pole_adjust") {
+  // Finished moving circles.
+  if (interactionState.poleInteractionTarget) {
+    interactionState.poleInteractionTarget = null;
     interactionState.poleDragOffset = null;
     saveState();
   }
@@ -1321,43 +1861,52 @@ function keyPressed() {
   }
   if (animation.playing) return;
 
+  // Don't hijack typing in the contextual numeric fields.
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+
+  // Tool switching.
+  if (key === "v" || key === "V") return setTool("select");
+  if (key === "c" || key === "C") return setTool("circle");
+  if (key === "p" || key === "P") return setTool("pen");
+  if (key === "a" || key === "A") return setTool("assign");
+
   if (key === "w" || key === "W") {
     renderState.currentRopeRenderModeIndex =
       (renderState.currentRopeRenderModeIndex + 1) %
       renderState.ropeRenderModes.length;
-  } else if (key === "e" || key === "E") {
-    toggleInteractionMode();
-  } else if (interactionState.currentMode === "pole_adjust") {
-    if ((key === "d" || key === "D") && selectedPoles.length > 0) {
-      for (let pole of selectedPoles) {
-        pole.isEnabled = !pole.isEnabled;
+  }
+  if (key === "g" || key === "G") toggleGrid();
+
+  // Delete the current selection (circles or a line).
+  if (keyCode === 8 || keyCode === 46) {
+    if (selectedPoles.length > 0) {
+      deletePoles(selectedPoles);
+      selectedPoles = [];
+      saveState();
+    } else if (selectedRope) {
+      const i = ropes.indexOf(selectedRope);
+      if (i > -1) {
+        releaseAssignments(selectedRope.uid);
+        ropes.splice(i, 1);
+        for (let j = i; j < ropes.length; j++) ropes[j].id = j;
       }
+      selectedRope = null;
+      saveState();
     }
-    if (keyCode == 8 || keyCode == 46) {
-      if (selectedPoles.length > 0) {
-        deletePoles(selectedPoles);
-        selectedPoles = [];
-      }
-    }
-    if (key === "s" || key === "S")
-      interactionState.snapModeEnabled = !interactionState.snapModeEnabled;
-    if (key === "a" || key === "A") {
-      if (selectedPoles.length === poles.length) {
-        selectedPoles = [];
-      } else {
-        selectedPoles = [...poles];
-      }
-    }
+    return false;
   }
 
-  // --- Shape operations in rope mode ---
-  if (interactionState.currentMode === "rope" && selectedRope) {
-    if (key === "n" || key === "N") {
-      toggleSubtractSelected();
-    }
-    if (key === "b" || key === "B") {
-      boostSelected();
-    }
+  // Toggle a selected circle on/off (peg behaviour).
+  if ((key === "d" || key === "D") && selectedPoles.length > 0) {
+    for (const pole of selectedPoles) pole.isEnabled = !pole.isEnabled;
+    saveState();
+  }
+
+  // Shape operations on a selected line.
+  if (selectedRope) {
+    if (key === "n" || key === "N") toggleSubtractSelected();
+    if (key === "b" || key === "B") boostSelected();
     if (keyCode === LEFT_ARROW) {
       shiftSelected(-5, 0);
       return false;
@@ -1376,50 +1925,21 @@ function keyPressed() {
     }
   }
 
-  if (key === "o" || key === "O") {
-    exportAsSVG();
-  }
-  if (key === "i" || key === "I") {
-    saveState();
-  }
-  if (key === "z" || key === "Z") {
-    undoLastAction();
-  }
-  if (key === "y" || key === "Y") {
-    redoLastAction();
-  }
-  // Frame navigation with [ and ]
-  if (key === "]") {
-    loadFrame((currentFrameIndex + 1) % frames.length);
-  }
-  if (key === "[") {
-    loadFrame((currentFrameIndex - 1 + frames.length) % frames.length);
-  }
+  if (key === "o" || key === "O") exportAsSVG();
+  if (key === "z" || key === "Z") undoLastAction();
+  if (key === "y" || key === "Y") redoLastAction();
+  if (key === "]") loadFrame((currentFrameIndex + 1) % frames.length);
+  if (key === "[") loadFrame((currentFrameIndex - 1 + frames.length) % frames.length);
 }
 
 function mouseWheel(event) {
   if (animation.playing) return;
-  if (
-    interactionState.currentMode === "rope" &&
-    mouseX > trashcan.x &&
-    mouseX < trashcan.x + trashcan.w &&
-    mouseY > trashcan.y &&
-    mouseY < trashcan.y + trashcan.h
-  ) {
-    return false;
-  }
-
-  if (
-    interactionState.currentMode === "pole_adjust" &&
-    selectedPoles.length > 0
-  ) {
-    let scrollAmount = event.delta * -0.025;
-    for (let pole of selectedPoles) {
-      let newRadius = pole.radius + scrollAmount;
-      pole.radius = max(newRadius, poleSettings.minRadius);
-      if (pole.lastSelected) {
-        textRadius = pole.radius;
-      }
+  // Resize the selected circle(s) with the scroll wheel.
+  if (selectedPoles.length > 0 && interactionState.tool !== "pen") {
+    const scrollAmount = event.delta * -0.05;
+    for (const pole of selectedPoles) {
+      pole.radius = max(pole.radius + scrollAmount, poleSettings.minRadius);
+      if (pole.lastSelected) textRadius = pole.radius;
     }
     return false;
   }
@@ -1451,9 +1971,17 @@ function exportAsSVG() {
     SVG
   );
   svgGfx.colorMode(HSB, 360, 100, 100, 1.0);
+  // Force the full-colour fill render: while a non-pen tool is active the
+  // on-canvas mode dims shapes for editing, which we don't want in the export.
+  const prevMode = interactionState.currentMode;
+  const prevSelected = ropes.map((r) => r.selected);
+  interactionState.currentMode = "rope";
+  for (let rope of ropes) rope.selected = false;
   for (let rope of ropes) {
     rope.draw(svgGfx);
   }
+  interactionState.currentMode = prevMode;
+  ropes.forEach((r, i) => (r.selected = prevSelected[i]));
   let currentTime = Date.now();
   let filename = "ahof_" + currentTime + ".svg";
   save(svgGfx, filename);
@@ -1587,6 +2115,130 @@ function exportGif() {
   }
 }
 
+// --- Project save / load (JSON) ---
+
+// Captures the full construction — every board's circles (with their stroke
+// assignments) and strokes — plus the editor settings, into a plain object.
+function serializeProject() {
+  commitFrame();
+  return {
+    format: "ahof-project",
+    version: 1,
+    currentFrameIndex,
+    settings: {
+      tension: parseFloat(uiElements.thresholdSlider.value),
+      strokeW: parseFloat(uiElements.strokeSlider.value),
+      gridRows: gridSettings.rows,
+      gridCols: gridSettings.cols,
+      showGrid: interactionState.showGrid,
+    },
+    frames: frames.map((f) => ({
+      poles: f.poles.map((p) => ({
+        x: p.pos.x,
+        y: p.pos.y,
+        radius: p.radius,
+        isEnabled: p.isEnabled,
+        assignedRopeUid: p.assignedRopeUid ?? null,
+      })),
+      ropes: f.ropes.map((r) => ({
+        uid: r.uid,
+        color: r.color ? [...r.color] : null,
+        inverted: !!r.inverted,
+        strokeW: r.strokeW,
+        springiness: r.springiness,
+        jointDamping: r.jointDamping,
+        points: r.joints.map((j) => ({ x: j.pos.x, y: j.pos.y })),
+      })),
+    })),
+  };
+}
+
+function saveProject() {
+  const blob = new Blob([JSON.stringify(serializeProject())], {
+    type: "application/json",
+  });
+  downloadBlob(blob, "ahof_" + Date.now() + ".json");
+}
+
+function poleFromData(d) {
+  const p = new Pole(d.x, d.y, d.radius);
+  p.isEnabled = d.isEnabled !== false;
+  p.assignedRopeUid = d.assignedRopeUid ?? null;
+  return p;
+}
+
+function ropeFromData(d, index) {
+  const pts = (d.points || []).map((pt) => createVector(pt.x, pt.y));
+  const rope = new Rope(
+    index,
+    pts,
+    d.springiness ?? 0.075,
+    d.jointDamping ?? 0.97
+  );
+  if (typeof d.uid === "number") rope.uid = d.uid;
+  rope.color = d.color ? [...d.color] : null;
+  rope.inverted = !!d.inverted;
+  if (typeof d.strokeW === "number") rope.strokeW = d.strokeW;
+  return rope;
+}
+
+function loadProject(obj) {
+  if (!obj || obj.format !== "ahof-project" || !Array.isArray(obj.frames)) {
+    alert("That doesn't look like an A.HOF project file.");
+    return;
+  }
+  const usedUids = [];
+  const newFrames = obj.frames.map((f) => ({
+    poles: (f.poles || []).map(poleFromData),
+    ropes: (f.ropes || []).map((r, i) => {
+      const rope = ropeFromData(r, i);
+      usedUids.push(rope.uid);
+      return rope;
+    }),
+  }));
+  if (newFrames.length === 0) newFrames.push({ poles: [], ropes: [] });
+
+  if (animation.playing) stopAnimation();
+  frames = newFrames;
+  reserveRopeUids(usedUids);
+  currentFrameIndex = constrain(
+    obj.currentFrameIndex || 0,
+    0,
+    frames.length - 1
+  );
+  poles = frames[currentFrameIndex].poles;
+  ropes = frames[currentFrameIndex].ropes;
+  selectedPoles = [];
+  selectedRope = null;
+
+  const s = obj.settings || {};
+  if (typeof s.tension === "number" && uiElements.thresholdSlider)
+    uiElements.thresholdSlider.value = s.tension;
+  if (typeof s.strokeW === "number" && uiElements.strokeSlider)
+    uiElements.strokeSlider.value = s.strokeW;
+  if (typeof s.gridRows === "number") {
+    gridSettings.rows = s.gridRows;
+    if (uiElements.offsetSlider) uiElements.offsetSlider.value = s.gridRows;
+  }
+  if (typeof s.gridCols === "number") {
+    gridSettings.cols = s.gridCols;
+    if (uiElements.chaosSlider) uiElements.chaosSlider.value = s.gridCols;
+  }
+  toggleGrid(!!s.showGrid);
+  updateSliderOutputs();
+
+  resetUndo();
+  rebuildFrameStrip();
+}
+
+function openProjectFile() {
+  const input = document.getElementById("project-file");
+  if (input) {
+    input.value = "";
+    input.click();
+  }
+}
+
 // --- Deep Copy Functions ---
 function deepCopyPole(originalPole) {
   if (!originalPole) return null;
@@ -1599,6 +2251,7 @@ function deepCopyPole(originalPole) {
   copiedPole.isSelected = originalPole.isSelected;
   copiedPole.lastSelected = originalPole.lastSelected;
   copiedPole.id = originalPole.id;
+  copiedPole.assignedRopeUid = originalPole.assignedRopeUid ?? null;
   return copiedPole;
 }
 
@@ -1610,6 +2263,7 @@ function deepCopyRope(originalRope) {
     originalRope.springiness,
     originalRope.jointDamping
   );
+  copiedRope.uid = originalRope.uid; // preserve stable identity for assignments
   copiedRope.strokeW = originalRope.strokeW;
   copiedRope.selected = originalRope.selected;
   copiedRope.inverted = originalRope.inverted;

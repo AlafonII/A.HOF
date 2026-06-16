@@ -20,72 +20,19 @@
   <body>
     <main class="layout">
       <aside id="text" class="sidebar">
+        <!-- Scrolling region: everything except the pinned Animation bar -->
+        <div class="sidebar-scroll">
         <!-- Brand -->
         <header class="brand">
           <p class="title">A.HOF</p>
-          <p class="byline">frame-by-frame morphs · by AXLN</p>
+          <p class="byline">free-form construction · by AXLN</p>
         </header>
 
-        <!-- Boards / Frames -->
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-label">Boards</span>
-            <span class="panel-hint">[ ] to switch</span>
-          </div>
-          <div id="frame-strip" class="frame-strip"></div>
-          <div class="button-group">
-            <button id="ui-frame-add" type="button" class="btn">+ board</button>
-            <button id="ui-frame-dup" type="button" class="btn">duplicate</button>
-            <button id="ui-frame-remove" type="button" class="btn">– board</button>
-          </div>
-        </section>
-
-        <!-- Animation -->
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-label">Animation</span>
-            <span class="panel-hint">space to play</span>
-          </div>
-          <button id="ui-play" type="button" class="btn btn-primary btn-wide">
-            ▶ play
-          </button>
-
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>morph time:</p>
-              <p class="speed-output">1.0s</p>
-            </output>
-            <input
-              type="range"
-              min="0.2"
-              max="4"
-              step="0.1"
-              value="1.0"
-              id="speed-slider"
-              class="slider"
-            />
-          </div>
-
-          <label class="toggle-row">
-            <input type="checkbox" id="loop-toggle" checked />
-            <span>loop animation</span>
-          </label>
-
-          <div class="button-group">
-            <button id="ui-export-video" type="button" class="btn">
-              export video
-            </button>
-            <button id="ui-export-gif" type="button" class="btn">
-              export gif
-            </button>
-          </div>
-        </section>
-
-        <!-- Shape -->
+        <!-- Shape (contextual to the current selection) -->
         <section class="panel">
           <div class="panel-head">
             <span class="panel-label">Shape</span>
-            <span class="panel-hint">select a shape first</span>
+            <span class="panel-hint">select something first</span>
           </div>
           <label class="toggle-row">
             <span>colour</span>
@@ -103,13 +50,13 @@
           </div>
         </section>
 
-        <!-- Grid -->
+        <!-- Style -->
         <section class="panel">
           <div class="panel-head">
-            <span class="panel-label">Grid &amp; Style</span>
+            <span class="panel-label">Style</span>
           </div>
 
-          <!-- Tension -->
+          <!-- Tension (how tightly a line shrink-wraps) -->
           <div id="ui-threshold" class="slider-row">
             <output class="slider-output">
               <p>tension:</p>
@@ -127,8 +74,37 @@
             />
           </div>
 
-          <!-- Rows -->
-          <div id="ui-offset" class="slider-row">
+          <!-- Stroke -->
+          <div class="slider-row">
+            <output class="slider-output">
+              <p>line width:</p>
+              <p class="stroke-output">0</p>
+            </output>
+            <input
+              type="range"
+              min="0.1"
+              max="20"
+              step="0.1"
+              value="6"
+              id="stroke-slider"
+              class="slider"
+            />
+          </div>
+        </section>
+
+        <!-- Grid -->
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-label">Grid</span>
+            <span class="panel-hint">snap &amp; pegs</span>
+          </div>
+
+          <label class="toggle-row">
+            <span>show grid (snap)</span>
+            <input type="checkbox" id="grid-toggle" />
+          </label>
+
+          <div class="slider-row">
             <output class="slider-output">
               <p>rows:</p>
               <p class="offset-output">0</p>
@@ -145,8 +121,7 @@
             />
           </div>
 
-          <!-- Columns -->
-          <div id="ui-chaos" class="slider-row">
+          <div class="slider-row">
             <output class="slider-output">
               <p>columns:</p>
               <p class="chaos-output">0</p>
@@ -163,21 +138,9 @@
             />
           </div>
 
-          <!-- Stroke -->
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>line width:</p>
-              <p class="stroke-output">0</p>
-            </output>
-            <input
-              type="range"
-              min="0.1"
-              max="10"
-              step="0.1"
-              value="2"
-              id="stroke-slider"
-              class="slider"
-            />
+          <div class="button-group">
+            <button id="ui-record" type="button" class="btn">fill peg grid</button>
+            <button id="ui-clear-pegs" type="button" class="btn">clear pegs</button>
           </div>
         </section>
 
@@ -190,7 +153,7 @@
           <p id="textSelectedInfo" class="info"></p>
           <p id="textSelectedPole"></p>
           <p id="textSelectedMeta" class="meta"></p>
-          <p class="hint">('e') switch draw / pole mode · ('o') save svg</p>
+          <p class="hint">(v) select · (c) circle · (p) trace · (a) assign</p>
         </section>
 
         <!-- Actions -->
@@ -198,16 +161,191 @@
           <div class="button-group">
             <button id="ui-undo" type="button" class="btn">↺ undo</button>
             <button id="ui-redo" type="button" class="btn">↻ redo</button>
-            <button id="ui-download" type="button" class="btn">download svg</button>
             <button id="ui-reset" type="button" class="btn">clear shapes</button>
-            <button id="ui-record" type="button" class="btn">reset grid</button>
           </div>
         </section>
 
-        <footer class="foot">© 2025 AXLN</footer>
+        <!-- Project: save / open the whole construction as a JSON file -->
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-label">Project</span>
+            <span class="panel-hint">.json</span>
+          </div>
+          <div class="button-group">
+            <button id="ui-save" type="button" class="btn">save project</button>
+            <button id="ui-open" type="button" class="btn">open project</button>
+          </div>
+          <input
+            type="file"
+            id="project-file"
+            accept="application/json,.json"
+            hidden
+          />
+        </section>
+
+          <footer class="foot">© 2025 AXLN</footer>
+        </div>
+        <!-- /.sidebar-scroll -->
+
+        <!-- Animation: pinned to the bottom of the sidebar, opens upward -->
+        <details class="panel anim-dropdown" id="anim-dropdown">
+          <summary>
+            <span class="panel-label">Animation</span>
+            <span class="anim-caret">▾</span>
+          </summary>
+
+          <div class="anim-body">
+            <div class="panel-head">
+              <span class="panel-hint">boards</span>
+              <span class="panel-hint">[ ] to switch</span>
+            </div>
+            <div id="frame-strip" class="frame-strip"></div>
+            <div class="button-group">
+              <button id="ui-frame-add" type="button" class="btn">+ board</button>
+              <button id="ui-frame-dup" type="button" class="btn">duplicate</button>
+              <button id="ui-frame-remove" type="button" class="btn">– board</button>
+            </div>
+
+            <button id="ui-play" type="button" class="btn btn-primary btn-wide">
+              ▶ play
+            </button>
+
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>morph time:</p>
+                <p class="speed-output">1.0s</p>
+              </output>
+              <input
+                type="range"
+                min="0.2"
+                max="4"
+                step="0.1"
+                value="1.0"
+                id="speed-slider"
+                class="slider"
+              />
+            </div>
+
+            <label class="toggle-row">
+              <input type="checkbox" id="loop-toggle" checked />
+              <span>loop animation</span>
+            </label>
+          </div>
+        </details>
       </aside>
 
-      <div id="canvas" class="canvas-area"></div>
+      <div class="canvas-area">
+        <!-- Left vertical tool palette (Illustrator-style) -->
+        <div class="toolbar" id="toolbar">
+          <button
+            type="button"
+            class="tool-btn active"
+            data-tool="select"
+            data-tip="Select &amp; edit — move circles, drag line points  (V)"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path
+                d="M5 3l14 8-6 1.6L9.5 19 5 3z"
+                fill="currentColor"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            data-tool="circle"
+            data-tip="Circle — click to place, drag to size  (C)"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <circle
+                cx="12"
+                cy="12"
+                r="7.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            data-tool="pen"
+            data-tip="Trace line — drag to draw a path that shrink-wraps  (P)"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path
+                d="M4 20c6 0 4-9 9-11 3-1.2 5 .5 6 2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <circle cx="4" cy="20" r="1.8" fill="currentColor" />
+              <circle cx="19" cy="11" r="1.8" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            data-tool="assign"
+            data-tip="Assign — click a circle, then click a line to bind them  (A)"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <circle
+                cx="6.5"
+                cy="12"
+                r="3.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              />
+              <path
+                d="M10.5 12h9M16 8.5l3.5 3.5L16 15.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Floating top bar: contextual settings (left) + export (right) -->
+        <div class="topbar">
+          <div class="context-bar" id="context-bar"></div>
+          <div class="topbar-right">
+            <button id="ui-export-open" type="button" class="export-btn">
+              ⤓ Export
+            </button>
+
+            <!-- Export panel: the only place export lives -->
+            <div id="export-panel" class="export-panel" hidden>
+              <div class="export-head">
+                <span class="export-title">Export</span>
+                <button id="ui-export-close" type="button" class="export-close">
+                  ×
+                </button>
+              </div>
+              <div class="export-body">
+                <button id="ui-export-svg" type="button" class="btn btn-wide">
+                  SVG · static
+                </button>
+                <button id="ui-export-gif" type="button" class="btn btn-wide">
+                  Animated GIF
+                </button>
+                <button id="ui-export-video" type="button" class="btn btn-wide">
+                  Video · .webm
+                </button>
+                <p id="export-note" class="export-note"></p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="canvas"></div>
+      </div>
     </main>
   </body>
 </html>

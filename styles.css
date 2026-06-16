@@ -35,8 +35,12 @@ p {
 .layout {
   display: grid;
   grid-template-columns: 320px 1fr;
+  /* Clamp the single row to the viewport so the sidebar can't grow to its
+     content height; its inner region scrolls instead. */
+  grid-template-rows: minmax(0, 100%);
   width: 100%;
   height: 100%;
+  overflow: hidden;
 }
 
 /* ---------------- Sidebar ---------------- */
@@ -44,11 +48,23 @@ p {
 .sidebar {
   background: var(--sidebar-bg);
   border-right: 1px solid var(--line-strong);
-  padding: 18px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  /* The sidebar itself does not scroll; only its inner region does, so the
+     Animation bar can stay pinned at the bottom and always reachable. */
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Scrolling region: every panel except the pinned Animation bar. */
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  overflow-y: auto;
+  padding: 18px 16px 12px;
 }
 
 .brand {
@@ -329,7 +345,342 @@ input[type="color"] {
 
 #canvas {
   width: 100%;
-  height: 100vh;
+  height: 100%;
+}
+
+/* ---------------- Floating top bar (tabs + export) ---------------- */
+
+.topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px;
+  /* Let canvas interactions pass through the empty middle of the bar; only the
+     interactive controls capture events. */
+  pointer-events: none;
+}
+
+.topbar > * {
+  pointer-events: auto;
+}
+
+/* ---------------- Contextual top bar (selection settings) ---------------- */
+
+.context-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.context-bar:empty {
+  display: none;
+}
+
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.ctx-chip.ctx-title {
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--accent);
+}
+
+.ctx-chip label {
+  color: var(--muted);
+}
+
+.ctx-input {
+  width: 56px;
+  padding: 3px 6px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+
+.ctx-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.ctx-input.ctx-stroke {
+  width: auto;
+  min-width: 110px;
+  cursor: pointer;
+}
+
+.ctx-chip.ctx-hint {
+  color: var(--muted);
+  font-style: italic;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding-left: 2px;
+}
+
+.ctx-unit {
+  color: var(--muted);
+  margin-left: -2px;
+}
+
+.ctx-chip input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.topbar-right {
+  position: relative;
+}
+
+.export-btn {
+  padding: 8px 16px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  transition: all 0.15s ease;
+}
+
+.export-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.export-btn.is-open {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.export-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 220px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.export-panel[hidden] {
+  display: none;
+}
+
+.export-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.export-title {
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.export-close {
+  width: 24px;
+  height: 24px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.export-close:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.export-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn:disabled:hover,
+.btn[disabled]:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.export-note {
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+/* ---------------- Left vertical tool palette ---------------- */
+
+.toolbar {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.tool-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.tool-btn:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.tool-btn.active {
+  color: #fff;
+  background: var(--accent);
+}
+
+/* Tooltip on hover, to the right of the button */
+.tool-btn::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  white-space: nowrap;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #fff;
+  background: var(--ink);
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  z-index: 20;
+}
+
+.tool-btn:hover::after {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* ---------------- Animation dropdown (bottom of toolbar) ---------------- */
+
+/* Pinned to the bottom edge of the sidebar; always visible regardless of how
+   far the panels above have scrolled. */
+.anim-dropdown {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-top: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--sidebar-bg);
+  /* Anchor the upward-opening popup and let it escape this box. */
+  position: relative;
+  overflow: visible;
+}
+
+.anim-dropdown > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.anim-dropdown > summary:hover {
+  background: var(--hover, rgba(0, 0, 0, 0.03));
+}
+
+.anim-dropdown > summary::-webkit-details-marker {
+  display: none;
+}
+
+.anim-caret {
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.anim-dropdown[open] .anim-caret {
+  transform: rotate(180deg);
+}
+
+/* Opens UPWARD: a floating panel sitting above the pinned summary bar, so it
+   never gets pushed off the bottom of the screen. */
+.anim-body {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 100%;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.14);
+  max-height: 70vh;
+  overflow-y: auto;
+  z-index: 30;
 }
 
 /* ---------------- Button feedback animations ---------------- */

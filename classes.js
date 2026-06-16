@@ -55,6 +55,9 @@ class SpringJoint {
 class Rope {
   constructor(id, pathPoints, initialSpringiness, jointDamping) {
     this.id = id;
+    // Stable identity that survives reindexing on delete, undo/redo and
+    // save/load. Circle→stroke assignments reference this, not the array index.
+    this.uid = typeof nextRopeUid === "function" ? nextRopeUid() : id;
     this.joints = [];
     this.springiness = initialSpringiness;
     this.jointDamping = jointDamping;
@@ -111,7 +114,7 @@ class Rope {
         pin &&
         mouseIsPressed &&
         mouseButton === LEFT &&
-        interactionState.currentMode === "rope"
+        interactionState.draggedJoint
       ) {
         // Move the grabbed edge of the band rigidly with the cursor so it can be
         // draped over another peg and catch on it.
@@ -122,6 +125,14 @@ class Rope {
       }
       for (let pole of currentPoles) {
         if (!pole.isEnabled) continue;
+        // Per-circle assignment: a circle bound to a specific stroke only bends
+        // that stroke. An unassigned circle (assignedRopeUid == null) affects
+        // every stroke, preserving the original grid-style behaviour.
+        if (
+          pole.assignedRopeUid != null &&
+          pole.assignedRopeUid !== this.uid
+        )
+          continue;
         let d = p5.Vector.dist(joint.pos, pole.pos);
         if (d < pole.radius && d > 0.001) {
           // Repel the joint from the pole's surface
@@ -306,6 +317,8 @@ class Pole {
     this.isSelected = false;
     this.lastSelected = false;
     this.id;
+    // uid of the stroke this circle is bound to; null => affects all strokes.
+    this.assignedRopeUid = null;
   }
 
   draw() {
