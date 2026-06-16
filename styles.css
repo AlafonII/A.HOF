@@ -34,7 +34,9 @@ p {
 
 .layout {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  /* Canvas takes the main area on the LEFT; the minimal control panel sits on
+     the RIGHT. Children are ordered via `order` so the DOM can stay as-is. */
+  grid-template-columns: 1fr 288px;
   /* Clamp the single row to the viewport so the sidebar can't grow to its
      content height; its inner region scrolls instead. */
   grid-template-rows: minmax(0, 100%);
@@ -43,11 +45,19 @@ p {
   overflow: hidden;
 }
 
+.canvas-area {
+  order: 1;
+}
+
+.sidebar {
+  order: 2;
+}
+
 /* ---------------- Sidebar ---------------- */
 
 .sidebar {
   background: var(--sidebar-bg);
-  border-right: 1px solid var(--line-strong);
+  border-left: 1px solid var(--line-strong);
   display: flex;
   flex-direction: column;
   /* The sidebar itself does not scroll; only its inner region does, so the
@@ -63,8 +73,8 @@ p {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 16px 12px;
+  gap: 10px;
+  padding: 14px 12px 10px;
 }
 
 .brand {
@@ -94,8 +104,8 @@ p {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 10px;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: var(--radius);
