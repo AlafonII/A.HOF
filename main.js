@@ -18,6 +18,21 @@ let ctxSignature = null;
 // Colour applied to newly drawn shapes (HSB). Updated by the colour picker.
 let activeColor = null;
 
+// Optional background reference image to trace over. It is drawn only in the
+// editing view (never on the playback/export path), so it can never end up in
+// the SVG/GIF/video output. Position is the image CENTRE in canvas coords.
+const bgImage = {
+  img: null,
+  x: 0,
+  y: 0,
+  baseW: 0,
+  baseH: 0,
+  scale: 1,
+  opacity: 0.6,
+  visible: false,
+  dragOffset: null,
+};
+
 // Monotonic source of stable Rope uids (see Rope.uid). Never reused, so
 // circle→stroke assignments stay valid across reindexing, undo and save/load.
 let ropeUidSeq = 1;
@@ -87,6 +102,10 @@ const interactionState = {
   pinned: null,
   // Smart-alignment guide lines shown while Ctrl-dragging a circle.
   alignGuides: [],
+  // When on, canvas drag/scroll moves & resizes the background reference image
+  // instead of driving the active tool.
+  bgEditMode: false,
+  bgSnap: false,
 };
 
 const renderState = {
@@ -225,6 +244,7 @@ function draw() {
     return;
   }
 
+  drawBackgroundImage();
   handleBackground();
   updatePhysics(currentTension);
   drawPoles();
@@ -818,6 +838,30 @@ function morphPair(a, b, t) {
 }
 
 // --- Drawing Functions ---
+// Draws the background reference image (editing view only — see bgImage). When
+// in background-edit mode, a dashed frame shows it's the thing being moved.
+function drawBackgroundImage() {
+  if (!bgImage.visible || !bgImage.img) return;
+  const w = bgImage.baseW * bgImage.scale;
+  const h = bgImage.baseH * bgImage.scale;
+  push();
+  imageMode(CENTER);
+  // White tint with alpha => full-colour image at the chosen opacity (HSB mode).
+  tint(0, 0, 100, bgImage.opacity);
+  image(bgImage.img, bgImage.x, bgImage.y, w, h);
+  noTint();
+  if (interactionState.bgEditMode) {
+    setLineDash([6, 4]);
+    stroke(...currentColors.link, 0.9);
+    strokeWeight(1);
+    noFill();
+    rectMode(CENTER);
+    rect(bgImage.x, bgImage.y, w, h);
+    setLineDash([]);
+  }
+  pop();
+}
+
 function handleBackground() {
   if (!interactionState.showGrid) return;
   // Reference + snap grid (only shown when the grid is toggled on).
@@ -1189,6 +1233,7 @@ function initializeUI() {
   addClickHandler("ui-subtract", toggleSubtractSelected);
   addClickHandler("ui-boost", boostSelected);
 
+  initBackgroundControls();
   initToolsAndExport();
 
   uiElements.textSelectedPole = document.getElementById("textSelectedPole");
@@ -1406,6 +1451,12 @@ function mousePressed() {
   if (animation.playing) return;
   if (mouseButton !== LEFT) return;
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+
+  // Background-edit mode: drag the reference image instead of using a tool.
+  if (interactionState.bgEditMode && bgImage.visible) {
+    bgImage.dragOffset = { x: bgImage.x - mouseX, y: bgImage.y - mouseY };
+    return;
+  }
 
   const tool = interactionState.tool;
   if (tool === "circle") return pressCircleTool();
@@ -1635,6 +1686,21 @@ function pressSelectTool() {
 function mouseDragged() {
   if (animation.playing) return;
   if (mouseButton !== LEFT) return;
+
+  // Background-edit mode: move the reference image (snap to grid if asked).
+  if (interactionState.bgEditMode && bgImage.visible && bgImage.dragOffset) {
+    let nx = mouseX + bgImage.dragOffset.x;
+    let ny = mouseY + bgImage.dragOffset.y;
+    if (interactionState.bgSnap) {
+      const s = snapToGrid(nx, ny);
+      nx = s.x;
+      ny = s.y;
+    }
+    bgImage.x = nx;
+    bgImage.y = ny;
+    return;
+  }
+
   interactionState.isDraggingOverTrashcan = false;
   interactionState.isDragging = true;
 
@@ -1754,6 +1820,13 @@ function mouseDragged() {
 function mouseReleased() {
   if (animation.playing) return;
   if (mouseButton !== LEFT) return;
+
+  // End a background-image drag.
+  if (interactionState.bgEditMode && bgImage.dragOffset) {
+    bgImage.dragOffset = null;
+    return;
+  }
+
   cursor(ARROW);
   interactionState.crosshairToggle = false;
   interactionState.isDragging = false;
@@ -1948,6 +2021,15 @@ function applyGridRadius(r) {
 
 function mouseWheel(event) {
   if (animation.playing) return;
+
+  // Background-edit mode: the wheel resizes the reference image.
+  if (interactionState.bgEditMode && bgImage.visible) {
+    const factor = event.delta > 0 ? 0.92 : 1.08;
+    bgImage.scale = constrain(bgImage.scale * factor, 0.05, 20);
+    syncBgControls();
+    return false;
+  }
+
   const step = wheelRadiusStep(event);
 
   // Circle tool: the wheel sizes the to-be-placed circle (and the one being
@@ -2162,6 +2244,102 @@ function dismissGifNotifications() {
     ) {
       el.remove();
     }
+  }
+}
+
+// --- Background reference image ---
+
+function initBackgroundControls() {
+  addClickHandler("ui-bg-upload", () => {
+    const f = document.getElementById("bg-file");
+    if (f) {
+      f.value = "";
+      f.click();
+    }
+  });
+  addClickHandler("ui-bg-remove", removeBackgroundImage);
+
+  const file = document.getElementById("bg-file");
+  if (file)
+    file.addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => loadBackgroundImageFromURL(reader.result);
+      reader.readAsDataURL(f);
+    });
+
+  const editToggle = document.getElementById("bg-edit-toggle");
+  if (editToggle)
+    editToggle.addEventListener("change", () => {
+      interactionState.bgEditMode = editToggle.checked;
+    });
+
+  const snapToggle = document.getElementById("bg-snap-toggle");
+  if (snapToggle)
+    snapToggle.addEventListener("change", () => {
+      interactionState.bgSnap = snapToggle.checked;
+    });
+
+  const op = document.getElementById("bg-opacity-slider");
+  if (op)
+    op.addEventListener("input", () => {
+      bgImage.opacity = parseFloat(op.value) / 100;
+      const out = document.querySelector(".bg-opacity-output");
+      if (out) out.textContent = op.value + "%";
+    });
+
+  const sc = document.getElementById("bg-scale-slider");
+  if (sc)
+    sc.addEventListener("input", () => {
+      bgImage.scale = parseFloat(sc.value) / 100;
+      const out = document.querySelector(".bg-scale-output");
+      if (out) out.textContent = sc.value + "%";
+    });
+}
+
+function loadBackgroundImageFromURL(url) {
+  loadImage(
+    url,
+    (img) => {
+      bgImage.img = img;
+      bgImage.baseW = img.width;
+      bgImage.baseH = img.height;
+      // Fit comfortably inside the canvas to start.
+      const fit = Math.min(width / img.width, height / img.height) * 0.8;
+      bgImage.scale = fit > 0 ? fit : 1;
+      bgImage.x = width / 2;
+      bgImage.y = height / 2;
+      bgImage.visible = true;
+      syncBgControls();
+    },
+    () => alert("Couldn't load that image.")
+  );
+}
+
+function removeBackgroundImage() {
+  bgImage.img = null;
+  bgImage.visible = false;
+  bgImage.dragOffset = null;
+  interactionState.bgEditMode = false;
+  const editToggle = document.getElementById("bg-edit-toggle");
+  if (editToggle) editToggle.checked = false;
+}
+
+// Reflect bgImage.scale/opacity back into the sliders (e.g. after a wheel-resize
+// or a fresh upload).
+function syncBgControls() {
+  const sc = document.getElementById("bg-scale-slider");
+  if (sc) {
+    sc.value = Math.round(bgImage.scale * 100);
+    const out = document.querySelector(".bg-scale-output");
+    if (out) out.textContent = sc.value + "%";
+  }
+  const op = document.getElementById("bg-opacity-slider");
+  if (op) {
+    op.value = Math.round(bgImage.opacity * 100);
+    const out = document.querySelector(".bg-opacity-output");
+    if (out) out.textContent = op.value + "%";
   }
 }
 

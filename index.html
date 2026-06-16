@@ -144,6 +144,59 @@
           </div>
         </section>
 
+        <!-- Background reference image (to trace over; never exported) -->
+        <section class="panel">
+          <div class="panel-head">
+            <span class="panel-label">Background</span>
+            <span class="panel-hint">trace ref</span>
+          </div>
+          <div class="button-group">
+            <button id="ui-bg-upload" type="button" class="btn">
+              upload image
+            </button>
+            <button id="ui-bg-remove" type="button" class="btn">remove</button>
+          </div>
+          <label class="toggle-row">
+            <span>move / resize</span>
+            <input type="checkbox" id="bg-edit-toggle" />
+          </label>
+          <label class="toggle-row">
+            <span>snap to grid</span>
+            <input type="checkbox" id="bg-snap-toggle" />
+          </label>
+          <div class="slider-row">
+            <output class="slider-output">
+              <p>opacity:</p>
+              <p class="bg-opacity-output">60%</p>
+            </output>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="60"
+              id="bg-opacity-slider"
+              class="slider"
+            />
+          </div>
+          <div class="slider-row">
+            <output class="slider-output">
+              <p>scale:</p>
+              <p class="bg-scale-output">100%</p>
+            </output>
+            <input
+              type="range"
+              min="10"
+              max="400"
+              step="1"
+              value="100"
+              id="bg-scale-slider"
+              class="slider"
+            />
+          </div>
+          <input type="file" id="bg-file" accept="image/*" hidden />
+        </section>
+
         <!-- Status / help -->
         <section class="panel status">
           <p id="textSelectedMode" class="mode-label"></p>
