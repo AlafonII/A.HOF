@@ -87,9 +87,6 @@ const interactionState = {
   pinned: null,
 };
 
-// Transient highlight shown on a stroke just after it receives an assignment.
-const assignFlash = { uid: null, until: 0 };
-
 const renderState = {
   ropeRenderModes: ["wireframe", "fill"],
   currentRopeRenderModeIndex: 1,
@@ -263,41 +260,12 @@ function snapPoint(x, y) {
 // A stable string describing what the bar should show. Only when it changes do
 // we rebuild the DOM (so typing in a numeric field isn't interrupted).
 function contextSignature() {
-  // Stroke list + tool are part of the signature so the assignment dropdown and
-  // assign-mode hint rebuild when ropes are added/removed or the tool changes.
-  const ropeSig = ropes.map((r) => r.uid).join(",");
   if (selectedPoles.length === 1)
-    return (
-      "circle:" +
-      poles.indexOf(selectedPoles[0]) +
-      ":" +
-      interactionState.tool +
-      ":[" +
-      ropeSig +
-      "]"
-    );
-  if (selectedPoles.length === 2) return "circles2:" + interactionState.tool;
+    return "circle:" + poles.indexOf(selectedPoles[0]);
+  if (selectedPoles.length === 2) return "circles2";
   if (selectedPoles.length > 1) return "circles:" + selectedPoles.length;
   if (selectedRope) return "line:" + ropes.indexOf(selectedRope);
   return "tool:" + interactionState.tool;
-}
-
-// <option> list for the circle→stroke assignment dropdown.
-function strokeOptionsHTML(selectedUid) {
-  let html =
-    '<option value="">all strokes</option>';
-  for (let i = 0; i < ropes.length; i++) {
-    const uid = ropes[i].uid;
-    html +=
-      '<option value="' +
-      uid +
-      '"' +
-      (uid === selectedUid ? " selected" : "") +
-      ">line " +
-      (i + 1) +
-      "</option>";
-  }
-  return html;
 }
 
 // Signed angle (degrees, 0–360) of the vector a→b, measured clockwise from the
@@ -325,15 +293,9 @@ function contextHTML() {
       '<span class="ctx-chip"><label>y</label><input class="ctx-input" id="ctx-y" type="number" step="1" value="' +
       round(p.pos.y) +
       '"></span>' +
-      '<span class="ctx-chip"><label>line</label><select class="ctx-input ctx-stroke" id="ctx-stroke">' +
-      strokeOptionsHTML(p.assignedRopeUid) +
-      "</select></span>" +
       '<span class="ctx-chip"><label>snap</label><input id="ctx-snap" type="checkbox"' +
       (interactionState.showGrid ? " checked" : "") +
       "></span>";
-    if (interactionState.tool === "assign")
-      html +=
-        '<span class="ctx-chip ctx-hint">now click a line to bind</span>';
     return html;
   }
   if (selectedPoles.length === 2) {
@@ -368,7 +330,6 @@ function contextHTML() {
     select: "Select — click a circle or a line point to edit it",
     circle: "Circle — click to place, drag out to set the radius",
     pen: "Trace — drag to draw a line that shrink-wraps around the circles",
-    assign: "Assign — click a circle, then click a line to bind them",
   };
   return '<span class="ctx-chip">' + (tips[interactionState.tool] || "") + "</span>";
 }
@@ -397,16 +358,6 @@ function wireContextInputs() {
       const p = selectedPoles[0];
       if (!p) return;
       p.pos.y = parseFloat(y.value) || 0;
-      saveState();
-    });
-
-  // Circle → stroke assignment.
-  const stroke = document.getElementById("ctx-stroke");
-  if (stroke)
-    stroke.addEventListener("change", () => {
-      const v = stroke.value;
-      const uid = v === "" ? null : parseInt(v, 10);
-      for (const p of selectedPoles) p.assignedRopeUid = uid;
       saveState();
     });
 
@@ -448,9 +399,6 @@ function refreshContextValues() {
     setFieldIfBlurred("ctx-r", round(p.radius));
     setFieldIfBlurred("ctx-x", round(p.pos.x));
     setFieldIfBlurred("ctx-y", round(p.pos.y));
-    const stroke = document.getElementById("ctx-stroke");
-    if (stroke && document.activeElement !== stroke)
-      stroke.value = p.assignedRopeUid == null ? "" : String(p.assignedRopeUid);
     const snap = document.getElementById("ctx-snap");
     if (snap && document.activeElement !== snap)
       snap.checked = interactionState.showGrid;
@@ -952,26 +900,18 @@ function outlineRope(rope, col, weight) {
   endShape(CLOSE);
 }
 
-// Visualises circle→stroke bindings: highlights the assigned stroke of any
-// selected circle, draws a connector between them, shows the Assign tool's drop
-// target under the cursor, and the brief post-assignment flash.
+// Visualises circle→stroke bindings: if a selected circle carries an assignment
+// (e.g. from a loaded project), highlights its assigned stroke and draws a
+// connector. Assignment is no longer authored in the UI, so this is normally
+// dormant.
 function drawAssignments() {
   if (animation.playing) return;
   const accent = currentColors.link;
 
-  // Strokes to highlight, with intensity.
-  const highlight = new Map(); // uid -> alpha
-  const addHi = (uid, a) => {
-    if (uid == null) return;
-    highlight.set(uid, max(highlight.get(uid) || 0, a));
-  };
-
-  // Selected circles' assigned strokes + connectors.
   for (const p of selectedPoles) {
     if (p.assignedRopeUid == null) continue;
     const rope = ropeByUid(p.assignedRopeUid);
     if (!rope) continue;
-    addHi(rope.uid, 0.9);
     const np = nearestPointOnRope(rope, p.pos.x, p.pos.y);
     if (np) {
       setLineDash([4, 4]);
@@ -983,33 +923,7 @@ function drawAssignments() {
       fill(...accent, 0.8);
       ellipse(np.x, np.y, 5, 5);
     }
-  }
-
-  // Assign tool: light up the stroke under the cursor as a drop target.
-  if (
-    interactionState.tool === "assign" &&
-    selectedPoles.length > 0 &&
-    mouseX >= 0 &&
-    mouseX <= width &&
-    mouseY >= 0 &&
-    mouseY <= height
-  ) {
-    const target = ropeAtPoint(
-      mouseX,
-      mouseY,
-      max(14, poleSettings.defaultRadius * 0.5)
-    );
-    if (target) addHi(target.uid, 1.0);
-  }
-
-  // Post-assignment flash.
-  if (assignFlash.uid != null && millis() < assignFlash.until) {
-    addHi(assignFlash.uid, 1.0);
-  }
-
-  for (const [uid, a] of highlight) {
-    const rope = ropeByUid(uid);
-    if (rope) outlineRope(rope, [...accent, a], 2.5);
+    outlineRope(rope, [...accent, 0.9], 2.5);
   }
   setLineDash([]);
   noStroke();
@@ -1097,7 +1011,6 @@ function updateUIText() {
     select: "SELECT / EDIT",
     circle: "CIRCLE",
     pen: "TRACE LINE",
-    assign: "ASSIGN",
   };
   const toolInfo = {
     select:
@@ -1105,8 +1018,6 @@ function updateUIText() {
     circle:
       "Click to drop a circle; drag out to set its radius. Place as many as you like.",
     pen: "Drag to trace a line. It shrink-wraps around the circles, like the grid version.",
-    assign:
-      "Click a circle, then click a line to bind them. A bound circle only bends its line.",
   };
 
   uiElements.textSelectedMode.textContent = toolNames[interactionState.tool] || "";
@@ -1469,7 +1380,6 @@ function mousePressed() {
   const tool = interactionState.tool;
   if (tool === "circle") return pressCircleTool();
   if (tool === "pen") return pressPenTool();
-  if (tool === "assign") return pressAssignTool();
   pressSelectTool();
 }
 
@@ -1505,62 +1415,6 @@ function ropeAtPoint(x, y, tol) {
     }
   }
   return best;
-}
-
-// Assign tool: first click a circle (or several with shift) to choose what to
-// bind, then click a stroke to assign those circles to it. Clicking empty space
-// clears the selection.
-function pressAssignTool() {
-  // What's under the cursor: the topmost circle and the nearest stroke.
-  let circleHit = null;
-  for (let i = poles.length - 1; i >= 0; i--) {
-    const pole = poles[i];
-    if (!pole.pos) continue;
-    if (dist(mouseX, mouseY, pole.pos.x, pole.pos.y) < pole.radius + 5) {
-      circleHit = pole;
-      break;
-    }
-  }
-  const ropeHit = ropeAtPoint(
-    mouseX,
-    mouseY,
-    max(14, poleSettings.defaultRadius * 0.5)
-  );
-
-  // Strokes hug their circles, so a click often lands on both. Once a circle is
-  // picked, a click on a stroke means "bind here" — unless it's a *different*
-  // circle, which means "re-pick that one instead".
-  const clickingPicked = circleHit && selectedPoles.includes(circleHit);
-  if (ropeHit && selectedPoles.length > 0 && (!circleHit || clickingPicked)) {
-    for (const p of selectedPoles) p.assignedRopeUid = ropeHit.uid;
-    flashRope(ropeHit);
-    saveState();
-    return;
-  }
-
-  // Otherwise pick a circle as the assignment source.
-  if (circleHit) {
-    selectedRope = null;
-    for (const r of ropes) r.selected = false;
-    if (keyIsDown(SHIFT)) {
-      const idx = selectedPoles.indexOf(circleHit);
-      if (idx > -1) selectedPoles.splice(idx, 1);
-      else selectedPoles.push(circleHit);
-    } else {
-      selectedPoles = [circleHit];
-    }
-    circleHit.lastSelected = true;
-    return;
-  }
-
-  // Empty space: clear the working selection.
-  selectedPoles = [];
-}
-
-// Brief highlight when a stroke receives an assignment.
-function flashRope(rope) {
-  assignFlash.uid = rope ? rope.uid : null;
-  assignFlash.until = millis() + 600;
 }
 
 // Circle tool: drop a circle and start dragging to set its radius.
@@ -1869,7 +1723,6 @@ function keyPressed() {
   if (key === "v" || key === "V") return setTool("select");
   if (key === "c" || key === "C") return setTool("circle");
   if (key === "p" || key === "P") return setTool("pen");
-  if (key === "a" || key === "A") return setTool("assign");
 
   if (key === "w" || key === "W") {
     renderState.currentRopeRenderModeIndex =
