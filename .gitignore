@@ -27,3 +27,6 @@ Thumbs.db
 
 # Windows "mark of the web" download metadata
 *Zone.Identifier*
+
+# Local tracing/reference images (not part of the source)
+/INSPO/
