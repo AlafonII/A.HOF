@@ -134,6 +134,10 @@ class Rope {
       }
       for (let pole of currentPoles) {
         if (!pole.isEnabled) continue;
+        // Per-layer pegs: a peg bound to a layer only bends shapes on that same
+        // layer. A peg with no layer (layerId == null) affects every layer,
+        // preserving the original behaviour for old projects.
+        if (pole.layerId != null && pole.layerId !== this.layerId) continue;
         // Per-circle assignment: a circle bound to a specific stroke only bends
         // that stroke. An unassigned circle (assignedRopeUid == null) affects
         // every stroke, preserving the original grid-style behaviour.
@@ -181,6 +185,7 @@ class Rope {
     const touching = (j) => {
       for (const p of currentPoles) {
         if (!p.isEnabled) continue;
+        if (p.layerId != null && p.layerId !== this.layerId) continue;
         if (p.assignedRopeUid != null && p.assignedRopeUid !== this.uid) continue;
         if (p5.Vector.dist(j.pos, p.pos) <= p.radius + 1.5) return true;
       }
@@ -261,21 +266,22 @@ class Rope {
         g.endShape();
       }
     } else {
-      // 'fill' mode — always render shapes in their TRUE colour (and true
-      // opacity) so layered depth, transparency and colour blending are visible
-      // while editing, not just on export. Alpha is 0..1 (see note above).
+      // 'fill' mode — a clean, solid (translucent) shape with NO visible
+      // outline. Drawing a stroke as well as the fill would double the alpha
+      // along the rim and show as a darker outline on top of the fill, so the
+      // fill carries the whole shape and the stroke is reserved purely for the
+      // dashed selection indicator below. Alpha is 0..1 (see note above).
       g.fill(...shapeColor, alpha);
-      g.stroke(...shapeColor, alpha);
-      g.strokeWeight(this.strokeW);
       // A negative shape paints in the background colour so it punches a hole
       // through whatever it overlaps.
-      if (this.inverted) {
-        g.fill(...currentColors.bgMain, alpha);
-        g.stroke(...currentColors.bgMain, alpha);
-        if (this.selected) {
-          setLineDash([3, 3]);
-          g.stroke(...currentColors.guide, alpha * 0.6);
-        }
+      if (this.inverted) g.fill(...currentColors.bgMain, alpha);
+      if (this.selected) {
+        // Thin dashed selection indicator (not the shape's own outline).
+        setLineDash([4, 4]);
+        g.stroke(...currentColors.guide, 0.9);
+        g.strokeWeight(1);
+      } else {
+        g.noStroke();
       }
 
       if (this.joints.length === 1) {
@@ -365,6 +371,10 @@ class Pole {
     this.id;
     // uid of the stroke this circle is bound to; null => affects all strokes.
     this.assignedRopeUid = null;
+    // Which layer this peg belongs to; only shapes on the same layer wrap it.
+    // null => affects all layers (old projects / shared pegs). New pegs are
+    // bound to the active layer so deleting one only affects that layer.
+    this.layerId = typeof activeLayerId === "number" ? activeLayerId : null;
   }
 
   draw() {
