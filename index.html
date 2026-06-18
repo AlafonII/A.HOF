@@ -28,15 +28,35 @@
           <p class="byline">free-form construction · by AXLN</p>
         </header>
 
-        <!-- Shape (contextual to the current selection) -->
+        <!-- Shape (contextual to the current selection) — the controls you reach
+             for most, kept open. Deeper settings live in the panels below. -->
         <section class="panel">
           <div class="panel-head">
             <span class="panel-label">Shape</span>
-            <span class="panel-hint">select something first</span>
+            <span class="panel-hint">selected / new</span>
           </div>
           <label class="toggle-row">
             <span>colour</span>
             <input type="color" id="color-picker" value="#2d333d" />
+          </label>
+          <div class="slider-row">
+            <output class="slider-output">
+              <p>opacity:</p>
+              <p class="shape-opacity-output">90%</p>
+            </output>
+            <input
+              type="range"
+              min="5"
+              max="100"
+              step="1"
+              value="90"
+              id="shape-opacity-slider"
+              class="slider"
+            />
+          </div>
+          <label class="toggle-row">
+            <span>layer</span>
+            <select id="shape-layer" class="select"></select>
           </label>
           <label class="toggle-row">
             <span>draw negative (cut-out)</span>
@@ -50,152 +70,180 @@
           </div>
         </section>
 
+        <!-- Layers: z-ordered, reorderable, per-layer opacity + blend mode -->
+        <details class="panel collapsible" open>
+          <summary class="panel-head">
+            <span class="panel-label">Layers</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <div id="layer-list" class="layer-list"></div>
+            <div class="button-group">
+              <button id="ui-layer-add" type="button" class="btn">+ layer</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- Depth grid: stack darker, offset copies behind the front shapes -->
+        <details class="panel collapsible">
+          <summary class="panel-head">
+            <span class="panel-label">Depth grid</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>depth steps:</p>
+                <p class="depth-steps-output">6</p>
+              </output>
+              <input type="range" min="1" max="20" step="1" value="6"
+                id="depth-steps-slider" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>falloff:</p>
+                <p class="depth-falloff-output">0.16</p>
+              </output>
+              <input type="range" min="0.02" max="0.5" step="0.01" value="0.16"
+                id="depth-falloff-slider" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>offset:</p>
+                <p class="depth-offset-output">7</p>
+              </output>
+              <input type="range" min="0" max="40" step="1" value="7"
+                id="depth-offset-slider" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>rotate:</p>
+                <p class="depth-rotate-output">2°</p>
+              </output>
+              <input type="range" min="-15" max="15" step="0.5" value="2"
+                id="depth-rotate-slider" class="slider" />
+            </div>
+            <div class="button-group">
+              <button id="ui-depth-build" type="button" class="btn btn-primary">
+                build depth grid
+              </button>
+              <button id="ui-depth-clear" type="button" class="btn">clear depth</button>
+            </div>
+          </div>
+        </details>
+
+        <!-- Background &amp; grid -->
+        <details class="panel collapsible">
+          <summary class="panel-head">
+            <span class="panel-label">Background &amp; grid</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <label class="toggle-row">
+              <span>background colour</span>
+              <input type="color" id="bg-color" value="#ffffff" />
+            </label>
+            <label class="toggle-row">
+              <span>show grid (snap)</span>
+              <input type="checkbox" id="grid-toggle" />
+            </label>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>grid spacing:</p>
+                <p class="grid-spacing-output">25</p>
+              </output>
+              <input type="range" min="6" max="120" step="1" value="25"
+                id="grid-spacing-slider" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>peg rows:</p>
+                <p class="offset-output">0</p>
+              </output>
+              <input type="range" min="2" max="30" step="1" value="5"
+                id="offset-slider" name="offset" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>peg columns:</p>
+                <p class="chaos-output">0</p>
+              </output>
+              <input type="range" min="2" max="30" step="1" value="5"
+                id="chaos-slider" name="chaos" class="slider" />
+            </div>
+            <div class="button-group">
+              <button id="ui-record" type="button" class="btn">fill peg grid</button>
+              <button id="ui-clear-pegs" type="button" class="btn">clear pegs</button>
+            </div>
+          </div>
+        </details>
+
         <!-- Style -->
-        <section class="panel">
-          <div class="panel-head">
+        <details class="panel collapsible">
+          <summary class="panel-head">
             <span class="panel-label">Style</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <div id="ui-threshold" class="slider-row">
+              <output class="slider-output">
+                <p>tension:</p>
+                <p class="threshhold-output">0</p>
+              </output>
+              <input type="range" min="0.001" max="0.2" step="0.005" value="0.075"
+                id="threshold-slider" name="threshold" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>line width:</p>
+                <p class="stroke-output">0</p>
+              </output>
+              <input type="range" min="0.1" max="20" step="0.1" value="6"
+                id="stroke-slider" class="slider" />
+            </div>
           </div>
-
-          <!-- Tension (how tightly a line shrink-wraps) -->
-          <div id="ui-threshold" class="slider-row">
-            <output class="slider-output">
-              <p>tension:</p>
-              <p class="threshhold-output">0</p>
-            </output>
-            <input
-              type="range"
-              min="0.001"
-              max="0.2"
-              step="0.005"
-              value="0.075"
-              id="threshold-slider"
-              name="threshold"
-              class="slider"
-            />
-          </div>
-
-          <!-- Stroke -->
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>line width:</p>
-              <p class="stroke-output">0</p>
-            </output>
-            <input
-              type="range"
-              min="0.1"
-              max="20"
-              step="0.1"
-              value="6"
-              id="stroke-slider"
-              class="slider"
-            />
-          </div>
-        </section>
-
-        <!-- Grid -->
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-label">Grid</span>
-            <span class="panel-hint">snap &amp; pegs</span>
-          </div>
-
-          <label class="toggle-row">
-            <span>show grid (snap)</span>
-            <input type="checkbox" id="grid-toggle" />
-          </label>
-
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>rows:</p>
-              <p class="offset-output">0</p>
-            </output>
-            <input
-              type="range"
-              min="2"
-              max="30"
-              step="1"
-              value="5"
-              id="offset-slider"
-              name="offset"
-              class="slider"
-            />
-          </div>
-
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>columns:</p>
-              <p class="chaos-output">0</p>
-            </output>
-            <input
-              type="range"
-              min="2"
-              max="30"
-              step="1"
-              value="5"
-              id="chaos-slider"
-              name="chaos"
-              class="slider"
-            />
-          </div>
-
-          <div class="button-group">
-            <button id="ui-record" type="button" class="btn">fill peg grid</button>
-            <button id="ui-clear-pegs" type="button" class="btn">clear pegs</button>
-          </div>
-        </section>
+        </details>
 
         <!-- Background reference image (to trace over; never exported) -->
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-label">Background</span>
-            <span class="panel-hint">trace ref</span>
+        <details class="panel collapsible">
+          <summary class="panel-head">
+            <span class="panel-label">Reference image</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <div class="button-group">
+              <button id="ui-bg-upload" type="button" class="btn">
+                upload image
+              </button>
+              <button id="ui-bg-remove" type="button" class="btn">remove</button>
+            </div>
+            <label class="toggle-row">
+              <span>move / resize</span>
+              <input type="checkbox" id="bg-edit-toggle" />
+            </label>
+            <label class="toggle-row">
+              <span>snap to grid</span>
+              <input type="checkbox" id="bg-snap-toggle" />
+            </label>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>opacity:</p>
+                <p class="bg-opacity-output">60%</p>
+              </output>
+              <input type="range" min="0" max="100" step="1" value="60"
+                id="bg-opacity-slider" class="slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output">
+                <p>scale:</p>
+                <p class="bg-scale-output">100%</p>
+              </output>
+              <input type="range" min="10" max="400" step="1" value="100"
+                id="bg-scale-slider" class="slider" />
+            </div>
+            <input type="file" id="bg-file" accept="image/*" hidden />
           </div>
-          <div class="button-group">
-            <button id="ui-bg-upload" type="button" class="btn">
-              upload image
-            </button>
-            <button id="ui-bg-remove" type="button" class="btn">remove</button>
-          </div>
-          <label class="toggle-row">
-            <span>move / resize</span>
-            <input type="checkbox" id="bg-edit-toggle" />
-          </label>
-          <label class="toggle-row">
-            <span>snap to grid</span>
-            <input type="checkbox" id="bg-snap-toggle" />
-          </label>
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>opacity:</p>
-              <p class="bg-opacity-output">60%</p>
-            </output>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value="60"
-              id="bg-opacity-slider"
-              class="slider"
-            />
-          </div>
-          <div class="slider-row">
-            <output class="slider-output">
-              <p>scale:</p>
-              <p class="bg-scale-output">100%</p>
-            </output>
-            <input
-              type="range"
-              min="10"
-              max="400"
-              step="1"
-              value="100"
-              id="bg-scale-slider"
-              class="slider"
-            />
-          </div>
-          <input type="file" id="bg-file" accept="image/*" hidden />
-        </section>
+        </details>
 
         <!-- Status / help -->
         <section class="panel status">
@@ -219,22 +267,19 @@
         </section>
 
         <!-- Project: save / open the whole construction as a JSON file -->
-        <section class="panel">
-          <div class="panel-head">
+        <details class="panel collapsible">
+          <summary class="panel-head">
             <span class="panel-label">Project</span>
-            <span class="panel-hint">.json</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <div class="button-group">
+              <button id="ui-save" type="button" class="btn">save project</button>
+              <button id="ui-open" type="button" class="btn">open project</button>
+            </div>
+            <input type="file" id="project-file" accept="application/json,.json" hidden />
           </div>
-          <div class="button-group">
-            <button id="ui-save" type="button" class="btn">save project</button>
-            <button id="ui-open" type="button" class="btn">open project</button>
-          </div>
-          <input
-            type="file"
-            id="project-file"
-            accept="application/json,.json"
-            hidden
-          />
-        </section>
+        </details>
 
           <footer class="foot">© 2025 AXLN</footer>
         </div>
