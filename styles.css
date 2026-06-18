@@ -201,10 +201,9 @@ details.collapsible[open] > summary .caret {
 }
 
 .layer-row {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 7px 8px;
   background: #fff;
   border: 1px solid var(--line-strong);
@@ -214,6 +213,19 @@ details.collapsible[open] > summary .caret {
 .layer-row.active {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.layer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.layer-sublabel {
+  flex: 0 0 auto;
+  width: 48px;
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .layer-name {
@@ -250,31 +262,40 @@ details.collapsible[open] > summary .caret {
 }
 
 .layer-ctrls {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .layer-ctrls .layer-op {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 30px;
+}
+
+.layer-num {
+  width: 44px;
+}
+
+.layer-name {
+  flex: 1 1 auto;
 }
 
 .layer-blend {
+  flex: 1 1 auto;
   font-family: inherit;
   font-size: 11px;
   color: var(--ink);
   background: #fff;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
-  padding: 2px 4px;
+  padding: 3px 4px;
   cursor: pointer;
 }
 
 .layer-move {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  gap: 2px;
 }
 
 .layer-move button,
@@ -350,10 +371,10 @@ details.collapsible[open] > summary .caret {
 .slider-output {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.4rem;
-  width: 130px;
-  font-size: 12px;
+  flex: 0 0 auto;
+  width: 84px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -363,10 +384,44 @@ details.collapsible[open] > summary .caret {
 }
 
 .slider {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 40px;
   cursor: pointer;
   accent-color: var(--accent);
   height: 4px;
+}
+
+/* Direct numeric entry paired with every slider. */
+.num {
+  flex: 0 0 auto;
+  width: 50px;
+  padding: 3px 5px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  text-align: right;
+  -moz-appearance: textfield;
+}
+
+.num::-webkit-outer-spin-button,
+.num::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.num:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.panel-note {
+  font-size: 10px;
+  color: var(--muted);
+  line-height: 1.4;
+  font-style: italic;
 }
 
 input[type="range"] {
