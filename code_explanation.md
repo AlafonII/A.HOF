@@ -17,8 +17,8 @@ refine it. It runs as a static site — open `index.html` (served over HTTP, e.g
 
 | File | Role |
 |------|------|
-| `index.html` | Markup: left tool palette, top context bar + export button, the right‑hand control panel, and the canvas mount (`#canvas`). Loads p5, then `utility.js`, `classes.js`, `main.js`, then p5.js‑svg. |
-| `styles.css` | All styling. Layout grid, panels, sliders, tool palette, context bar, export panel, animation drop‑up, tooltips. |
+| `index.html` | Markup: left tool palette, top context bar + export button, the right‑hand control panel (now **collapsible `<details>` panels** for progressive disclosure), and the canvas mount (`#canvas`). Loads p5, then `utility.js`, `classes.js`, `main.js`, then p5.js‑svg. |
+| `styles.css` | All styling. Layout grid, panels, **collapsible panels**, **layers list**, selects, sliders, tool palette, context bar, export panel, animation drop‑up, tooltips. |
 | `utility.js` | Pure helpers: colour conversions, `distSq`, `pointInPolygon`, `loopWrapsAnyPole`, grid math (`calculateGridParameters`), outline resampling/centroid/rotation used by the morph engine, easing, `setLineDash`. |
 | `classes.js` | The simulation classes: `SpringJoint`, `Rope`, `Pole`, plus `drawClosedShape`. |
 | `main.js` | Everything else: global state, the p5 `setup`/`draw` loop, tools & interaction, contextual bar, grid/pegs, animation/morph engine, export (SVG/GIF/video), project save/load, background image, tooltips. |
@@ -32,7 +32,11 @@ refine it. It runs as a static site — open `index.html` (served over HTTP, e.g
 - **`SpringJoint`** — a point mass on a rope, connected to its neighbours by
   springs; integrates velocity with damping.
 - **`Rope`** — a closed loop of joints (the traced line). Has a stable `uid`
-  (survives reindexing/undo/save), `color`, `inverted` (cut‑out), `strokeW`.
+  (survives reindexing/undo/save), `color`, `inverted` (cut‑out), `strokeW`,
+  plus the depth/layering fields: **`opacity`** (0–1, per‑shape), **`layerId`**
+  (which layer it lives on), and **`frozen`** (a static snapshot the physics
+  solver skips — used for depth‑grid copies). `draw(g, layerAlpha)` multiplies
+  per‑shape opacity by the owning layer's opacity.
   - `updatePhysics(poles, bounds)` — spring resolve + integrate, then push any
     joint that is inside an **assigned** pole out to that pole's surface
     (removing only the inward velocity component — a clean inelastic stop). This
@@ -49,12 +53,44 @@ refine it. It runs as a static site — open `index.html` (served over HTTP, e.g
 ## The draw loop (`main.js draw()`)
 
 Two paths:
-- **Playback** (`animation.playing`): clears, paints the morph, returns. It does
-  **not** draw the grid or the background image — so neither appears in
+- **Playback** (`animation.playing`): paints `currentColors.bgMain`, paints the
+  morph (layer‑ordered, per‑shape opacity + blend via `paintShapes`), returns.
+  It does **not** draw the grid or the background image — so neither appears in
   GIF/video capture.
-- **Editing**: `drawBackgroundImage()` → grid → `updatePhysics` (substeps +
-  `smoothOutline`) → poles → ropes → assignment overlay → align guides → circle
-  ghost → marquee → trashcan → UI text → context bar.
+- **Editing**: `background(bgMain)` → `drawBackgroundImage()` → grid →
+  `updatePhysics` (substeps + `smoothOutline`, **skips `frozen` ropes**) →
+  poles → ropes (**layer by layer** via `drawRopes`) → assignment overlay →
+  align guides → circle ghost → marquee → trashcan → UI text → context bar.
+
+### Depth, layering, transparency (added this session)
+- **Layers** are GLOBAL (shared across boards), z‑ordered by their index in
+  `layers` (0 = back, last = front). Each layer has `opacity`, `blend`
+  (`"normal"` | `"multiply"`) and `visible`. Every `Rope` carries a `layerId`.
+  `drawRopes` iterates layers back‑to‑front, sets `blendMode(MULTIPLY|BLEND)`
+  for the layer, draws its ropes with `rope.draw(window, layer.opacity)`, then
+  resets `blendMode(BLEND)`. Helpers: `makeLayer`, `addLayer`, `deleteLayer`
+  (orphans fall back to the back layer), `moveLayer`, `getLayer`, `ensureLayers`.
+- **Transparency / colour blending**: shapes render in their **true colour** in
+  every mode now (the old `pole_adjust` grey‑dim was removed so you can see the
+  composition while editing). Alpha is `opacity × layerAlpha` in **0–1** units —
+  the old `alpha * 255` clamped to opaque under the HSB `colorMode(...,1.0)`, so
+  it was a no‑op that hid all transparency. Overlapping translucent shapes blend
+  into new colours (alpha‑over), and a **Multiply** layer darken‑blends them
+  (yellow + blue → green), matching the colour reference.
+- **Depth grids** (`buildDepthGrid`): takes the live (non‑frozen) shapes as the
+  bright front, then stacks `depthGrid.steps` darker, offset, rotated **frozen**
+  copies into new layers **behind** it, each step lerped toward `bgMain` by
+  `falloff` — the brightness‑falloff depth fake of the B&W reference.
+  `clearDepthGrid` removes all frozen copies and their now‑empty depth layers.
+- **Background & grid**: `setBackgroundColor` updates `currentColors.bgMain` and
+  `updateGuideColor` (contrast‑aware `currentColors.guide` used for the snap grid
+  and pole/cross guides, so they stay legible on any background). `setGridSpacing`
+  drives `gridSettings.cellSize` (tighter grid → more isolated shapes).
+- **Persistence**: project files are **version 2** — they store `layers`,
+  `activeLayerId`, per‑rope `opacity`/`layerId`/`frozen`, plus `bgColor` and
+  `gridSpacing`. `loadProject` synthesises a single layer for older (v1) files.
+  `deepCopyRope` and `areStatesEqual` carry the new fields so undo/redo and
+  duplicate preserve colour/opacity/layer/frozen.
 
 The canvas is sized to its container and kept in sync via a `ResizeObserver`
 and `windowResized` (`fitCanvasToContainer`), which fixed a layout‑reflow race
@@ -134,11 +170,31 @@ assignments still render; do not remove it without asking.
 ---
 
 ## Layout
-CSS grid: canvas on the **left** (main area), a minimal control panel on the
-**right** (ordered via `order`, so the DOM is unchanged). The panel scrolls
-internally; the Animation bar is pinned to its bottom and opens upward.
+CSS grid: canvas on the **left** (main area), a control panel on the **right**
+(ordered via `order`, so the DOM is unchanged). The panel scrolls internally;
+the Animation bar is pinned to its bottom and opens upward.
 
-## Known‑working (verified this session, headless browser)
+### UI simplification (progressive disclosure)
+The panel no longer exposes everything at once. **Shape** (colour, opacity,
+layer, negative, boost) and **Layers** stay open as the controls you reach for
+most; **Depth grid**, **Background & grid**, **Style**, **Reference image** and
+**Project** are collapsible `<details class="collapsible">` sections, collapsed
+by default. The contextual top bar still shows selection‑specific fields. All
+prior functionality is kept — just tucked behind disclosure. The **Layers**
+panel (`rebuildLayerPanel`) renders one row per layer (front at the top) with
+visibility, name (click = make active, double‑click = rename), opacity, blend
+mode, reorder ▲▼ and delete; `syncShapeControls`/`populateShapeLayerSelect`
+mirror the selected shape into the Shape panel.
+
+## Known‑working (verified, headless browser)
+Layers (add/reorder/visibility/opacity/blend); per‑shape opacity (slider mirrors
+selection); **Multiply** blend produces new overlap colours (yellow+blue→green);
+depth grid build/clear (1 shape → N stacked frozen copies fading to bg);
+adjustable background colour with contrast‑aware guides; grid‑spacing slider;
+v2 project serialize/load round‑trip; undo/redo across the new fields; SVG export
+(layer‑ordered, background filled); collapsible panels render and toggle.
+
+### Earlier (still verified)
 Tool palette (3 tools, no Assign); circle scroll‑resize (incl. grid stepping);
 Alt‑duplicate; Ctrl smart‑align (snaps + guides); circle‑tool deactivation over
 selectables; stray‑squiggle discard; bottom‑left trashcan delete; pen grabbing
