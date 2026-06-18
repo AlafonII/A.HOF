@@ -66,6 +66,15 @@ class Rope {
     this.inverted = false;
     // Per-shape colour (HSB array). null => fall back to the global text colour.
     this.color = null;
+    // Per-shape opacity (0..1). Multiplied by the owning layer's opacity at draw
+    // time so overlapping translucent shapes blend into new colours.
+    this.opacity = 0.9;
+    // Which layer this shape belongs to (see `layers` in main.js). Defaults to the
+    // active layer at creation time; falls back to layer 1 before layers exist.
+    this.layerId = typeof activeLayerId === "number" ? activeLayerId : 1;
+    // Frozen shapes are skipped by the physics solver — used for the static,
+    // duplicated copies that make up a depth grid so they don't drift.
+    this.frozen = false;
 
     if (!pathPoints || pathPoints.length < 2) return;
     for (let p of pathPoints) {
@@ -197,10 +206,13 @@ class Rope {
     for (let i = 0; i < m; i++) js[i].pos.set(next[i].x, next[i].y);
   }
 
-  draw(g) {
+  draw(g, layerAlpha) {
     g = g || window;
 
-    let alpha = 0.9;
+    // Effective opacity = per-shape opacity × the owning layer's opacity. This is
+    // what makes stacked translucent shapes blend into new colours.
+    const op = this.opacity != null ? this.opacity : 0.9;
+    let alpha = op * (layerAlpha == null ? 1 : layerAlpha);
     let currentRenderMode =
       renderState.ropeRenderModes[renderState.currentRopeRenderModeIndex];
 
@@ -208,11 +220,13 @@ class Rope {
     setLineDash([]);
 
     // Each shape can carry its own colour; fall back to the global text colour.
-    let shapeColor = this.color || currentColors.textMain;
+    let shapeColor = this.color || currentColors.guide;
 
     if (currentRenderMode === "wireframe") {
-      // Apply RGB color with alpha to stroke
-      g.stroke(...shapeColor, alpha * 255); // Alpha for p5.SVG is 0-255
+      // Alpha is 0..1 here (colorMode max alpha is 1.0 on both the main canvas
+      // and the SVG buffer), so it must NOT be scaled to 0-255 or it clamps to
+      // fully opaque and translucency is lost.
+      g.stroke(...shapeColor, alpha);
       g.strokeWeight(this.strokeW);
       g.noFill();
 
@@ -247,27 +261,20 @@ class Rope {
         g.endShape();
       }
     } else {
-      // 'fill' mode
-      if (interactionState.currentMode === "pole_adjust") {
-        g.fill(...currentColors.textMain, alpha * 0.25); // Apply RGB with reduced alpha
-        g.stroke(...currentColors.textMain, alpha * 0.25); // Apply RGB with reduced alpha
-      } else {
-        g.fill(...shapeColor, alpha * 255); // Apply RGB color with alpha
-        g.stroke(...shapeColor, alpha * 255); // Apply RGB color with alpha
-        g.strokeWeight(this.strokeW);
+      // 'fill' mode — always render shapes in their TRUE colour (and true
+      // opacity) so layered depth, transparency and colour blending are visible
+      // while editing, not just on export. Alpha is 0..1 (see note above).
+      g.fill(...shapeColor, alpha);
+      g.stroke(...shapeColor, alpha);
+      g.strokeWeight(this.strokeW);
+      // A negative shape paints in the background colour so it punches a hole
+      // through whatever it overlaps.
+      if (this.inverted) {
+        g.fill(...currentColors.bgMain, alpha);
+        g.stroke(...currentColors.bgMain, alpha);
         if (this.selected) {
-          // setLineDash([3, 3]);
-          // // g.fill(...currentColors.textMain, alpha * 0.5); // Apply RGB color with alpha
-          // g.stroke(...currentColors.textMain, alpha * 0.5); // Apply RGB color with alpha
-        }
-        if (this.inverted) {
-          g.fill(...currentColors.bgMain, alpha * 255); // Apply RGB color with alpha
-          g.stroke(...currentColors.bgMain, alpha * 255); // Apply RGB color with alpha
-          if (this.selected) {
-            setLineDash([3, 3]);
-            // g.fill(...currentColors.bgMain, alpha * 0.5); // Apply RGB color with alpha
-            g.stroke(...currentColors.textMain, alpha * 0.5); // Apply RGB color with alpha
-          }
+          setLineDash([3, 3]);
+          g.stroke(...currentColors.guide, alpha * 0.6);
         }
       }
 
@@ -332,13 +339,13 @@ class Rope {
  * @param {Array}  fillColor   HSB colour array
  * @param {number} strokeW     stroke weight
  */
-function drawClosedShape(g, pts, fillColor, strokeW) {
+function drawClosedShape(g, pts, fillColor, strokeW, opacity) {
   g = g || window;
   if (!pts || pts.length < 3) return;
-  const alpha = 0.9;
+  const alpha = opacity == null ? 0.9 : opacity;
   setLineDash([]);
-  g.fill(...fillColor, alpha * 255);
-  g.stroke(...fillColor, alpha * 255);
+  g.fill(...fillColor, alpha);
+  g.stroke(...fillColor, alpha);
   g.strokeWeight(strokeW);
   g.beginShape();
   g.curveVertex(pts[pts.length - 1].x, pts[pts.length - 1].y);
@@ -387,16 +394,16 @@ class Pole {
       // Style for selected poles
       if (isSelected) {
         poleStrokeColor = isPrimaryInteraction
-          ? color(...currentColors.textMain, 0.05)
-          : color(...currentColors.textMain, 0.05);
+          ? color(...currentColors.guide, 0.05)
+          : color(...currentColors.guide, 0.05);
         poleFillColor = isPrimaryInteraction
           ? color(...currentColors.link, 0.5)
           : color(...currentColors.link, 0.45);
       } else {
         // Style for non-selected poles
         setLineDash([3, 3]); // Reset dash style to solid for each this at the start.
-        poleFillColor = color(...currentColors.textMain, 0.05); // A muted blue for non-selected poles
-        poleStrokeColor = color(...currentColors.textMain, 0.15); // No stroke for non-selected enabled poles
+        poleFillColor = color(...currentColors.guide, 0.05); // A muted blue for non-selected poles
+        poleStrokeColor = color(...currentColors.guide, 0.15); // No stroke for non-selected enabled poles
 
         // Style for hovered poles
         if (isHovered) {
@@ -409,8 +416,8 @@ class Pole {
       // Style for disabled poles
       if (!this.isEnabled) {
         setLineDash([6, 6]); // Apply dash for disabled this in rope mode
-        poleStrokeColor = color(...currentColors.textMain, 0.25);
-        poleFillColor = color(...currentColors.textMain, 0.2);
+        poleStrokeColor = color(...currentColors.guide, 0.25);
+        poleFillColor = color(...currentColors.guide, 0.2);
       }
 
       // Style for disabled and selected poles
@@ -439,7 +446,7 @@ class Pole {
 
       // this movement crosshair
       if (interactionState.crosshairToggle && isPrimaryInteraction) {
-        fill(color(...currentColors.textMain, 0.15));
+        fill(color(...currentColors.guide, 0.15));
         drawCross(this.pos.x, this.pos.y, 0.5, 3000, 0);
       }
     } else {
@@ -451,12 +458,12 @@ class Pole {
 
       // Style for enabled poles
       if (this.isEnabled) {
-        poleFillColor = color(...currentColors.textMain, 0.1);
+        poleFillColor = color(...currentColors.guide, 0.1);
         poleStrokeColor = null; // No stroke for enabled poles in rope mode
       } else {
         // Style for disabled poles
         poleFillColor = null; // noFill()
-        poleStrokeColor = color(...currentColors.textMain, 0.25);
+        poleStrokeColor = color(...currentColors.guide, 0.25);
         currentPoleStrokeWeight = 1;
         setLineDash([6, 6]); // Apply dash for disabled this in rope mode
       }
@@ -478,11 +485,11 @@ class Pole {
     if (this.pos && typeof this.radius === "number" && this.radius > 0) {
       ellipse(this.pos.x, this.pos.y, this.radius * 2, this.radius * 2);
     }
-    fill(...currentColors.textMain, 0.5);
+    fill(...currentColors.guide, 0.5);
     noStroke();
     if (interactionState.modes === "pole_adjust") {
       if (this.isEnabled) {
-        fill(currentColors.textMain, 1);
+        fill(currentColors.guide, 1);
         drawCross(this.pos.x, this.pos.y, this.radius / 3, 0.5);
       } else {
         drawCross(this.pos.x, this.pos.y, this.radius / 3, 0.5, 0, true);
