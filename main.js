@@ -18,6 +18,9 @@ let ctxSignature = null;
 // Colour applied to newly drawn shapes (HSB). Updated by the colour picker.
 let activeColor = null;
 
+// Opacity applied to newly drawn shapes (0..1). Updated by the opacity slider.
+let activeOpacity = 0.9;
+
 // Optional background reference image to trace over. It is drawn only in the
 // editing view (never on the playback/export path), so it can never end up in
 // the SVG/GIF/video output. Position is the image CENTRE in canvas coords.
@@ -45,6 +48,88 @@ function reserveRopeUids(usedUids) {
   for (const u of usedUids) {
     if (typeof u === "number" && u >= ropeUidSeq) ropeUidSeq = u + 1;
   }
+}
+
+// --- Layers ---
+// Layers are GLOBAL (shared across every animation board). Each is z-ordered by
+// its position in `layers` (index 0 = back, last = front). Every Rope carries a
+// `layerId`; shapes are drawn layer-by-layer, back to front, so they stack with
+// real depth. A layer has its own opacity and blend mode (Normal / Multiply),
+// which is what makes overlapping translucent colours blend into new colours.
+let layers = [];
+let activeLayerId = 1; // layer that newly drawn shapes are assigned to
+let layerIdSeq = 1;
+function nextLayerId() {
+  return layerIdSeq++;
+}
+function makeLayer(name) {
+  const id = nextLayerId();
+  return {
+    id,
+    name: name || "Layer " + id,
+    opacity: 1,
+    blend: "normal", // "normal" | "multiply"
+    visible: true,
+  };
+}
+// Guarantee at least one layer exists and that `activeLayerId` is valid.
+function ensureLayers() {
+  if (!layers || layers.length === 0) {
+    const l = makeLayer("Layer 1");
+    layers = [l];
+    activeLayerId = l.id;
+  }
+  if (!layers.some((l) => l.id === activeLayerId)) {
+    activeLayerId = layers[layers.length - 1].id;
+  }
+}
+function getLayer(id) {
+  for (const l of layers) if (l.id === id) return l;
+  return layers[layers.length - 1] || null;
+}
+// The layer a rope belongs to, snapping unknown ids to the back layer.
+function layerOfRope(rope) {
+  return getLayer(rope.layerId);
+}
+// Reserve the layer id sequence past any ids already in use (after load).
+function reserveLayerIds(usedIds) {
+  for (const u of usedIds) {
+    if (typeof u === "number" && u >= layerIdSeq) layerIdSeq = u + 1;
+  }
+}
+// Move a layer up/down in the z-order (dir = +1 toward front, -1 toward back).
+function moveLayer(id, dir) {
+  const i = layers.findIndex((l) => l.id === id);
+  if (i < 0) return;
+  const j = i + dir;
+  if (j < 0 || j >= layers.length) return;
+  const tmp = layers[i];
+  layers[i] = layers[j];
+  layers[j] = tmp;
+  rebuildLayerPanel();
+}
+// Add a new empty layer on top and make it active.
+function addLayer() {
+  const l = makeLayer();
+  layers.push(l);
+  activeLayerId = l.id;
+  rebuildLayerPanel();
+  saveState();
+}
+// Remove a layer; its shapes fall back to the nearest remaining layer so nothing
+// silently disappears. The last layer can't be removed.
+function deleteLayer(id) {
+  if (layers.length <= 1) return;
+  const i = layers.findIndex((l) => l.id === id);
+  if (i < 0) return;
+  layers.splice(i, 1);
+  const fallback = layers[Math.min(i, layers.length - 1)].id;
+  for (const f of frames) {
+    for (const r of f.ropes) if (r.layerId === id) r.layerId = fallback;
+  }
+  if (activeLayerId === id) activeLayerId = fallback;
+  rebuildLayerPanel();
+  saveState();
 }
 
 // --- Settings ---
@@ -154,12 +239,29 @@ let textRadius = 0;
 const gridParams = {};
 
 const currentColors = {
-  textMain: [210, 10, 20], // dark blue-gray text
-  bgMain: [0, 0, 100], // white background
+  textMain: [210, 10, 20], // dark blue-gray text (default shape ink)
+  bgMain: [0, 0, 100], // background colour (adjustable, HSB)
   bgMuted: [10, 10, 95], // light gray background
   border: [0, 0, 80], // medium gray border
   link: [5, 79, 95], // accent
+  // Contrast colour for construction guides (poles, snap grid, default-coloured
+  // shapes). Recomputed from the background brightness so guides stay legible on
+  // any background — light guides on a dark canvas, dark guides on a light one.
+  guide: [210, 10, 20],
 };
+
+// Picks a legible guide colour for the current background and refreshes it.
+// Called whenever the background colour changes.
+function updateGuideColor() {
+  const b = currentColors.bgMain[2]; // brightness, 0..100
+  currentColors.guide = b < 50 ? [0, 0, 92] : [210, 10, 20];
+}
+
+// Applies a new background colour (HSB array) and keeps guides legible.
+function setBackgroundColor(hsb) {
+  currentColors.bgMain = [...hsb];
+  updateGuideColor();
+}
 
 // --- Undo/Redo (per current frame) ---
 let undoStack = [];
@@ -180,6 +282,8 @@ function setup() {
   angleMode(DEGREES);
 
   activeColor = [...currentColors.textMain];
+  updateGuideColor();
+  ensureLayers();
 
   initializeUI();
 
@@ -244,6 +348,7 @@ function draw() {
     return;
   }
 
+  background(...currentColors.bgMain);
   drawBackgroundImage();
   handleBackground();
   updatePhysics(currentTension);
@@ -296,6 +401,12 @@ function toggleGrid(force) {
 function snapPoint(x, y) {
   if (!interactionState.showGrid) return { x, y };
   return snapToGrid(x, y);
+}
+
+// Sets the snap-grid spacing (cell size in px). Tightening the grid turns
+// interlocking lines into more isolated shapes, per the reference.
+function setGridSpacing(px) {
+  gridSettings.cellSize = constrain(Math.round(px), 4, 200);
 }
 
 // Unconditional snap to the reference grid (ignores whether the grid is shown).
@@ -473,6 +584,8 @@ function updateContextBar() {
     ctxSignature = sig;
     bar.innerHTML = contextHTML();
     wireContextInputs();
+    // Selection changed — mirror the (de)selected shape into the Shape panel.
+    syncShapeControls();
   } else {
     refreshContextValues();
   }
@@ -701,13 +814,28 @@ function drawAnimation(ropeThickness) {
 
 // Renders a single frame's shapes without physics (used at the ends of a
 // non-looping animation, or when there is only one board).
+// z-index of a layer (its position in `layers`); unknown ids sort to the back.
+function layerZ(id) {
+  const i = layers.findIndex((l) => l.id === id);
+  return i < 0 ? 0 : i;
+}
+
 function drawFrameStatic(frame, ropeThickness) {
   const shapes = [];
   for (const r of frame.ropes) {
     const pts = resampleClosed(r.getOutline(), animation.sampleCount);
     if (pts.length < 3) continue;
-    const col = r.inverted ? currentColors.bgMain : r.color || currentColors.textMain;
-    shapes.push({ pts, col, invScore: r.inverted ? 1 : 0 });
+    const col = r.inverted ? currentColors.bgMain : r.color || currentColors.guide;
+    const layer = getLayer(r.layerId);
+    if (layer && !layer.visible) continue;
+    shapes.push({
+      pts,
+      col,
+      invScore: r.inverted ? 1 : 0,
+      opacity: (r.opacity != null ? r.opacity : 0.9) * (layer ? layer.opacity : 1),
+      z: layerZ(r.layerId),
+      blend: layer ? layer.blend : "normal",
+    });
   }
   paintShapes(shapes, ropeThickness);
 }
@@ -769,13 +897,16 @@ function matchRopes(fromRopes, toRopes) {
   return pairs;
 }
 
-// Draw solid shapes first, then "negative" (hole) shapes on top so subtracted
-// regions punch through correctly.
+// Paint shapes back-to-front by layer z-order, with solids before "negative"
+// (hole) shapes within a layer so subtracted regions punch through correctly.
+// Each shape composites with its layer's blend mode and effective opacity.
 function paintShapes(shapes, ropeThickness) {
-  shapes.sort((a, b) => a.invScore - b.invScore);
+  shapes.sort((a, b) => (a.z || 0) - (b.z || 0) || a.invScore - b.invScore);
   for (const s of shapes) {
-    drawClosedShape(window, s.pts, s.col, ropeThickness);
+    blendMode(s.blend === "multiply" ? MULTIPLY : BLEND);
+    drawClosedShape(window, s.pts, s.col, ropeThickness, s.opacity);
   }
+  blendMode(BLEND);
 }
 
 // Builds the interpolated outline + colour for one pair of shapes (either side
@@ -789,7 +920,14 @@ function morphPair(a, b, t) {
   let invA;
   let invB;
 
-  const effColor = (r) => (r.inverted ? currentColors.bgMain : r.color || currentColors.textMain);
+  const effColor = (r) => (r.inverted ? currentColors.bgMain : r.color || currentColors.guide);
+  const effOpacity = (r) => {
+    const layer = getLayer(r.layerId);
+    return (r.opacity != null ? r.opacity : 0.9) * (layer ? layer.opacity : 1);
+  };
+  // The shape that owns the depth/blend metadata for this pair (prefer `a`).
+  const metaRope = a || b;
+  const metaLayer = getLayer(metaRope.layerId);
 
   if (a && b) {
     pa = resampleClosed(a.getOutline(), N);
@@ -830,10 +968,16 @@ function morphPair(a, b, t) {
     });
   }
 
+  const opA = a ? effOpacity(a) : effOpacity(b);
+  const opB = b ? effOpacity(b) : effOpacity(a);
+
   return {
     pts,
     col: lerpHSB(colA, colB, t),
     invScore: invA + (invB - invA) * t,
+    opacity: opA + (opB - opA) * t,
+    z: layerZ(metaRope.layerId),
+    blend: metaLayer ? metaLayer.blend : "normal",
   };
 }
 
@@ -864,9 +1008,10 @@ function drawBackgroundImage() {
 
 function handleBackground() {
   if (!interactionState.showGrid) return;
-  // Reference + snap grid (only shown when the grid is toggled on).
+  // Reference + snap grid (only shown when the grid is toggled on). Uses the
+  // contrast guide colour so it stays visible on any background.
   setLineDash([]);
-  stroke(...currentColors.bgMuted, 1);
+  stroke(...currentColors.guide, 0.18);
   strokeWeight(0.5);
   const startX = gridParams.paddingHorizontal % gridSettings.cellSize;
   const startY = gridParams.paddingVertical % gridSettings.cellSize;
@@ -880,12 +1025,15 @@ function handleBackground() {
 }
 
 function updatePhysics(currentTension) {
-  for (let rope of ropes) rope.updateSpringiness(currentTension);
+  // Frozen ropes (e.g. the static copies in a depth grid) are snapshots — they
+  // skip the solver entirely so they stay exactly where they were stacked.
+  for (let rope of ropes) if (!rope.frozen) rope.updateSpringiness(currentTension);
   for (let s = 0; s < ropeSettings.numSubsteps; s++) {
-    for (let rope of ropes) rope.updatePhysics(poles, screenBoundsRect);
+    for (let rope of ropes)
+      if (!rope.frozen) rope.updatePhysics(poles, screenBoundsRect);
   }
   // One light smoothing pass per frame to keep the wrap clean and spike-free.
-  for (let rope of ropes) rope.smoothOutline(poles);
+  for (let rope of ropes) if (!rope.frozen) rope.smoothOutline(poles);
 }
 
 function drawPoles() {
@@ -894,10 +1042,23 @@ function drawPoles() {
   }
 }
 
+// Draws the shapes layer by layer, back to front. Each layer is composited with
+// its own blend mode (Normal or Multiply) and opacity, so stacked translucent
+// colours blend into new colours and depth reads correctly.
 function drawRopes(ropeThickness) {
-  for (let rope of ropes) {
-    rope.strokeW = ropeThickness;
-    rope.draw();
+  for (const layer of layers) {
+    if (!layer.visible) continue;
+    const inLayer = ropes.filter((r) => r.layerId === layer.id);
+    if (inLayer.length === 0) continue;
+    // MULTIPLY makes overlapping colours darken-blend (the colour reference);
+    // NORMAL keeps straight alpha-over (the depth-grid / B&W reference).
+    blendMode(layer.blend === "multiply" ? MULTIPLY : BLEND);
+    for (const rope of inLayer) {
+      // Depth-grid copies keep their own width; live shapes track the slider.
+      if (!rope.frozen) rope.strokeW = ropeThickness;
+      rope.draw(window, layer.opacity);
+    }
+    blendMode(BLEND);
   }
   // sketch line
   if (
@@ -1234,6 +1395,7 @@ function initializeUI() {
   addClickHandler("ui-boost", boostSelected);
 
   initBackgroundControls();
+  initLayersDepthAndCanvas();
   initToolsAndExport();
   initTooltips();
 
@@ -1297,6 +1459,91 @@ function shiftSelected(dx, dy) {
     j.pos.x += dx;
     j.pos.y += dy;
   }
+}
+
+// --- Depth grids (brightness falloff) ---
+// A depth grid stacks copies of the current shapes behind the live "front"
+// layer, each step pushed deeper, fading toward the background colour — the way
+// the black-and-white reference fakes depth: bright in front, progressively
+// darker toward the back. The copies are frozen (no physics) so they hold still.
+const depthGrid = {
+  steps: 6, // how many layers stacked behind the front
+  falloff: 0.16, // brightness lerp toward the background per step (0..1)
+  offset: 7, // pixel shift per step (parallax)
+  rotate: 2, // degrees of rotation per step
+};
+
+// Rotates a rope's outline about its centroid by `deg` then translates it.
+function transformRopeJoints(rope, dx, dy, deg) {
+  const c = rope.centroid();
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  for (const j of rope.joints) {
+    const x = j.pos.x - c.x;
+    const y = j.pos.y - c.y;
+    j.pos.x = c.x + x * cos - y * sin + dx;
+    j.pos.y = c.y + x * sin + y * cos + dy;
+    if (j.vel) j.vel.set(0, 0);
+  }
+}
+
+// Builds the depth grid from the current board's live shapes. They stay as the
+// bright front; `steps` darker, offset copies are stacked into new layers behind
+// them. Run it again to add another set further back.
+function buildDepthGrid() {
+  const source = ropes.filter((r) => !r.frozen);
+  if (source.length === 0) {
+    alert("Draw at least one shape first, then build a depth grid from it.");
+    return;
+  }
+  const steps = Math.max(1, Math.round(depthGrid.steps));
+  const falloff = depthGrid.falloff;
+  const insertAt = layers.findIndex((l) => l.id === activeLayerId);
+  const at = insertAt < 0 ? 0 : insertAt;
+
+  for (let k = 1; k <= steps; k++) {
+    const factor = Math.min(1, k * falloff); // 0 = front colour, 1 = background
+    const depthLayer = makeLayer("Depth " + k);
+    for (const src of source) {
+      const copy = deepCopyRope(src);
+      copy.uid = nextRopeUid();
+      copy.frozen = true;
+      copy.selected = false;
+      copy.layerId = depthLayer.id;
+      const base = src.color || currentColors.guide;
+      copy.color = lerpHSB(base, currentColors.bgMain, factor);
+      copy.opacity = constrain((src.opacity != null ? src.opacity : 0.9) * (1 - factor * 0.25), 0.05, 1);
+      transformRopeJoints(copy, k * depthGrid.offset, k * depthGrid.offset, k * depthGrid.rotate);
+      ropes.push(copy);
+    }
+    // Inserting each successive step at the same index pushes earlier steps
+    // further back, leaving order back→front: deepest … nearest … front.
+    layers.splice(at, 0, depthLayer);
+  }
+  commitFrame();
+  rebuildLayerPanel();
+  saveState();
+}
+
+// Removes every depth-grid copy (all frozen shapes) and the now-empty depth
+// layers, leaving the live front shapes untouched.
+function clearDepthGrid() {
+  for (const f of frames) f.ropes = f.ropes.filter((r) => !r.frozen);
+  ropes = frames[currentFrameIndex].ropes;
+  // Drop any layer that no longer has shapes on any board and isn't the active
+  // or last remaining layer.
+  const usedLayerIds = new Set();
+  for (const f of frames) for (const r of f.ropes) usedLayerIds.add(r.layerId);
+  layers = layers.filter(
+    (l, i) =>
+      usedLayerIds.has(l.id) ||
+      l.id === activeLayerId ||
+      (i === layers.length - 1 && layers.length === 1)
+  );
+  ensureLayers();
+  rebuildLayerPanel();
+  saveState();
 }
 
 // --- State Management ---
@@ -1578,9 +1825,7 @@ function beginJointDrag(rope, joint) {
     const j = js[(((idx + k) % m) + m) % m];
     interactionState.pinned.set(j, { ox: j.pos.x - base.x, oy: j.pos.y - base.y });
   }
-  if (uiElements.colorPicker) {
-    uiElements.colorPicker.value = hsbToHex(rope.color || currentColors.textMain);
-  }
+  syncShapeControls();
 }
 
 // Nearest joint of a rope to (x,y).
@@ -1859,6 +2104,8 @@ function mouseReleased() {
         0.97
       );
       newRope.color = activeColor ? [...activeColor] : null;
+      newRope.opacity = activeOpacity;
+      newRope.layerId = activeLayerId;
       newRope.inverted = interactionState.drawNegative;
       if (newRope.joints && newRope.joints.length > 0) {
         ropes.push(newRope);
@@ -2082,14 +2329,21 @@ function exportAsSVG() {
     SVG
   );
   svgGfx.colorMode(HSB, 360, 100, 100, 1.0);
+  svgGfx.background(...currentColors.bgMain);
   // Force the full-colour fill render: while a non-pen tool is active the
   // on-canvas mode dims shapes for editing, which we don't want in the export.
   const prevMode = interactionState.currentMode;
   const prevSelected = ropes.map((r) => r.selected);
   interactionState.currentMode = "rope";
   for (let rope of ropes) rope.selected = false;
-  for (let rope of ropes) {
-    rope.draw(svgGfx);
+  // Draw layer by layer, back to front, honouring per-layer opacity/visibility.
+  // (Blend modes are intentionally not emitted — SVG renderers vary in support.)
+  for (const layer of layers) {
+    if (!layer.visible) continue;
+    for (const rope of ropes) {
+      if (rope.layerId !== layer.id) continue;
+      rope.draw(svgGfx, layer.opacity);
+    }
   }
   interactionState.currentMode = prevMode;
   ropes.forEach((r, i) => (r.selected = prevSelected[i]));
@@ -2388,6 +2642,225 @@ function initBackgroundControls() {
     });
 }
 
+// --- Layers, depth grid, background colour & grid spacing wiring ---
+
+function initLayersDepthAndCanvas() {
+  // Per-shape opacity: affects the selected shape, otherwise sets the opacity
+  // new shapes are drawn with.
+  const opSlider = document.getElementById("shape-opacity-slider");
+  if (opSlider)
+    opSlider.addEventListener("input", () => {
+      const v = parseFloat(opSlider.value) / 100;
+      const out = document.querySelector(".shape-opacity-output");
+      if (out) out.textContent = opSlider.value + "%";
+      if (selectedRope) selectedRope.opacity = v;
+      else activeOpacity = v;
+    });
+  if (opSlider)
+    opSlider.addEventListener("change", () => {
+      if (selectedRope) saveState();
+    });
+
+  // Per-shape layer assignment.
+  const shapeLayer = document.getElementById("shape-layer");
+  if (shapeLayer)
+    shapeLayer.addEventListener("change", () => {
+      const id = parseInt(shapeLayer.value, 10);
+      if (selectedRope) {
+        selectedRope.layerId = id;
+        saveState();
+      } else {
+        activeLayerId = id;
+      }
+      rebuildLayerPanel();
+    });
+
+  // Add-layer button.
+  addClickHandler("ui-layer-add", addLayer);
+
+  // Background colour.
+  const bgColor = document.getElementById("bg-color");
+  if (bgColor) {
+    bgColor.value = hsbToHex(currentColors.bgMain);
+    bgColor.addEventListener("input", () => {
+      setBackgroundColor(hexToHsb(bgColor.value));
+    });
+  }
+
+  // Grid spacing / density.
+  const spacing = document.getElementById("grid-spacing-slider");
+  if (spacing) {
+    spacing.value = gridSettings.cellSize;
+    const out = document.querySelector(".grid-spacing-output");
+    if (out) out.textContent = gridSettings.cellSize;
+    spacing.addEventListener("input", () => {
+      setGridSpacing(parseFloat(spacing.value));
+      if (out) out.textContent = gridSettings.cellSize;
+    });
+  }
+
+  // Depth-grid parameters.
+  const wireDepth = (id, outSel, key, fmt) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const out = document.querySelector(outSel);
+    el.addEventListener("input", () => {
+      depthGrid[key] = parseFloat(el.value);
+      if (out) out.textContent = fmt ? fmt(el.value) : el.value;
+    });
+  };
+  wireDepth("depth-steps-slider", ".depth-steps-output", "steps");
+  wireDepth("depth-falloff-slider", ".depth-falloff-output", "falloff");
+  wireDepth("depth-offset-slider", ".depth-offset-output", "offset");
+  wireDepth("depth-rotate-slider", ".depth-rotate-output", "rotate", (v) => v + "°");
+  addClickHandler("ui-depth-build", buildDepthGrid);
+  addClickHandler("ui-depth-clear", clearDepthGrid);
+
+  rebuildLayerPanel();
+}
+
+// Renders the Layers panel: one row per layer (top of the list = front), with
+// visibility, name (click to make active), opacity, blend mode, reorder and
+// delete. Also refreshes the Shape panel's layer dropdown.
+function rebuildLayerPanel() {
+  const list = document.getElementById("layer-list");
+  if (list) {
+    list.innerHTML = "";
+    // Show front layer (last in z-order) at the TOP of the list.
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i];
+      const row = document.createElement("div");
+      row.className = "layer-row" + (l.id === activeLayerId ? " active" : "");
+
+      const vis = document.createElement("button");
+      vis.type = "button";
+      vis.className = "layer-vis" + (l.visible ? "" : " off");
+      vis.textContent = l.visible ? "◉" : "○";
+      vis.title = l.visible ? "Hide layer" : "Show layer";
+      vis.addEventListener("click", () => {
+        l.visible = !l.visible;
+        rebuildLayerPanel();
+      });
+
+      const name = document.createElement("span");
+      name.className = "layer-name";
+      name.textContent = l.name;
+      name.title = "Click to make this the active layer · double-click to rename";
+      name.addEventListener("click", () => {
+        activeLayerId = l.id;
+        rebuildLayerPanel();
+      });
+      name.addEventListener("dblclick", () => {
+        const n = prompt("Layer name", l.name);
+        if (n) {
+          l.name = n;
+          rebuildLayerPanel();
+        }
+      });
+
+      const move = document.createElement("div");
+      move.className = "layer-move";
+      const up = document.createElement("button");
+      up.type = "button";
+      up.textContent = "▲";
+      up.title = "Move toward front";
+      up.addEventListener("click", () => moveLayer(l.id, 1));
+      const down = document.createElement("button");
+      down.type = "button";
+      down.textContent = "▼";
+      down.title = "Move toward back";
+      down.addEventListener("click", () => moveLayer(l.id, -1));
+      move.appendChild(up);
+      move.appendChild(down);
+
+      const ctrls = document.createElement("div");
+      ctrls.className = "layer-ctrls";
+
+      const op = document.createElement("input");
+      op.type = "range";
+      op.className = "slider layer-op";
+      op.min = "0";
+      op.max = "100";
+      op.step = "1";
+      op.value = Math.round(l.opacity * 100);
+      op.title = "Layer opacity";
+      op.addEventListener("input", () => {
+        l.opacity = parseFloat(op.value) / 100;
+      });
+
+      const blend = document.createElement("select");
+      blend.className = "layer-blend";
+      blend.title = "Blend mode";
+      for (const mode of ["normal", "multiply"]) {
+        const o = document.createElement("option");
+        o.value = mode;
+        o.textContent = mode;
+        if (l.blend === mode) o.selected = true;
+        blend.appendChild(o);
+      }
+      blend.addEventListener("change", () => {
+        l.blend = blend.value;
+      });
+
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "layer-del";
+      del.textContent = "×";
+      del.title = "Delete layer";
+      del.addEventListener("click", () => deleteLayer(l.id));
+
+      ctrls.appendChild(op);
+      ctrls.appendChild(blend);
+      ctrls.appendChild(del);
+
+      row.appendChild(vis);
+      row.appendChild(name);
+      row.appendChild(move);
+      row.appendChild(ctrls);
+      list.appendChild(row);
+    }
+  }
+  populateShapeLayerSelect();
+}
+
+// Fills the Shape panel's layer dropdown and selects the current shape's layer
+// (or the active layer when nothing is selected).
+function populateShapeLayerSelect() {
+  const sel = document.getElementById("shape-layer");
+  if (!sel) return;
+  sel.innerHTML = "";
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const l = layers[i];
+    const o = document.createElement("option");
+    o.value = l.id;
+    o.textContent = l.name;
+    sel.appendChild(o);
+  }
+  sel.value = selectedRope ? selectedRope.layerId : activeLayerId;
+}
+
+// Mirrors the selected shape's appearance into the Shape panel controls.
+function syncShapeControls() {
+  if (uiElements.colorPicker)
+    uiElements.colorPicker.value = hsbToHex(
+      (selectedRope && selectedRope.color) || activeColor || currentColors.textMain
+    );
+  const opSlider = document.getElementById("shape-opacity-slider");
+  if (opSlider) {
+    const v = selectedRope ? selectedRope.opacity : activeOpacity;
+    opSlider.value = Math.round((v != null ? v : 0.9) * 100);
+    const out = document.querySelector(".shape-opacity-output");
+    if (out) out.textContent = opSlider.value + "%";
+  }
+  populateShapeLayerSelect();
+}
+
+// Keeps the background-colour picker in sync after load.
+function syncBackgroundColorControl() {
+  const bgColor = document.getElementById("bg-color");
+  if (bgColor) bgColor.value = hsbToHex(currentColors.bgMain);
+}
+
 function loadBackgroundImageFromURL(url) {
   loadImage(
     url,
@@ -2441,15 +2914,25 @@ function serializeProject() {
   commitFrame();
   return {
     format: "ahof-project",
-    version: 1,
+    version: 2,
     currentFrameIndex,
     settings: {
       tension: parseFloat(uiElements.thresholdSlider.value),
       strokeW: parseFloat(uiElements.strokeSlider.value),
       gridRows: gridSettings.rows,
       gridCols: gridSettings.cols,
+      gridSpacing: gridSettings.cellSize,
       showGrid: interactionState.showGrid,
+      bgColor: [...currentColors.bgMain],
     },
+    layers: layers.map((l) => ({
+      id: l.id,
+      name: l.name,
+      opacity: l.opacity,
+      blend: l.blend,
+      visible: l.visible,
+    })),
+    activeLayerId,
     frames: frames.map((f) => ({
       poles: f.poles.map((p) => ({
         x: p.pos.x,
@@ -2465,6 +2948,9 @@ function serializeProject() {
         strokeW: r.strokeW,
         springiness: r.springiness,
         jointDamping: r.jointDamping,
+        opacity: r.opacity != null ? r.opacity : 0.9,
+        layerId: r.layerId,
+        frozen: !!r.frozen,
         points: r.joints.map((j) => ({ x: j.pos.x, y: j.pos.y })),
       })),
     })),
@@ -2497,6 +2983,9 @@ function ropeFromData(d, index) {
   rope.color = d.color ? [...d.color] : null;
   rope.inverted = !!d.inverted;
   if (typeof d.strokeW === "number") rope.strokeW = d.strokeW;
+  if (typeof d.opacity === "number") rope.opacity = d.opacity;
+  if (typeof d.layerId === "number") rope.layerId = d.layerId;
+  rope.frozen = !!d.frozen;
   return rope;
 }
 
@@ -2519,6 +3008,30 @@ function loadProject(obj) {
   if (animation.playing) stopAnimation();
   frames = newFrames;
   reserveRopeUids(usedUids);
+
+  // Restore layers (or synthesise one for older, layer-less project files).
+  if (Array.isArray(obj.layers) && obj.layers.length > 0) {
+    layers = obj.layers.map((l) => ({
+      id: l.id,
+      name: l.name || "Layer " + l.id,
+      opacity: typeof l.opacity === "number" ? l.opacity : 1,
+      blend: l.blend === "multiply" ? "multiply" : "normal",
+      visible: l.visible !== false,
+    }));
+    reserveLayerIds(layers.map((l) => l.id));
+    activeLayerId =
+      typeof obj.activeLayerId === "number" ? obj.activeLayerId : layers[0].id;
+  } else {
+    layers = [makeLayer("Layer 1")];
+    activeLayerId = layers[0].id;
+  }
+  ensureLayers();
+  // Snap any rope pointing at a missing layer onto the back layer.
+  const validLayerIds = new Set(layers.map((l) => l.id));
+  for (const f of frames) {
+    for (const r of f.ropes)
+      if (!validLayerIds.has(r.layerId)) r.layerId = layers[0].id;
+  }
   currentFrameIndex = constrain(
     obj.currentFrameIndex || 0,
     0,
@@ -2542,8 +3055,12 @@ function loadProject(obj) {
     gridSettings.cols = s.gridCols;
     if (uiElements.chaosSlider) uiElements.chaosSlider.value = s.gridCols;
   }
+  if (typeof s.gridSpacing === "number") setGridSpacing(s.gridSpacing);
+  if (Array.isArray(s.bgColor)) setBackgroundColor(s.bgColor);
   toggleGrid(!!s.showGrid);
+  syncBackgroundColorControl();
   updateSliderOutputs();
+  rebuildLayerPanel();
 
   resetUndo();
   rebuildFrameStrip();
@@ -2586,6 +3103,9 @@ function deepCopyRope(originalRope) {
   copiedRope.selected = originalRope.selected;
   copiedRope.inverted = originalRope.inverted;
   copiedRope.color = originalRope.color ? [...originalRope.color] : null;
+  copiedRope.opacity = originalRope.opacity != null ? originalRope.opacity : 0.9;
+  copiedRope.layerId = originalRope.layerId;
+  copiedRope.frozen = !!originalRope.frozen;
   const jointMap = new Map();
   copiedRope.joints = originalRope.joints.map((originalJoint) => {
     const copiedJoint = new SpringJoint(
@@ -2631,6 +3151,16 @@ function areStatesEqual(state1, state2) {
     const rope2 = state2.ropes[i];
     if (rope1.joints.length !== rope2.joints.length) return false;
     if (!!rope1.inverted !== !!rope2.inverted) return false;
+    // Treat appearance changes (colour, opacity, layer) as real edits so they
+    // land their own undo step even when the geometry is unchanged.
+    if (!!rope1.frozen !== !!rope2.frozen) return false;
+    if (rope1.layerId !== rope2.layerId) return false;
+    if (Math.abs((rope1.opacity ?? 0.9) - (rope2.opacity ?? 0.9)) > 0.001)
+      return false;
+    const c1 = rope1.color, c2 = rope2.color;
+    if (!!c1 !== !!c2) return false;
+    if (c1 && c2 && (c1[0] !== c2[0] || c1[1] !== c2[1] || c1[2] !== c2[2]))
+      return false;
     for (let j = 0; j < rope1.joints.length; j++) {
       const joint1 = rope1.joints[j];
       const joint2 = rope2.joints[j];
