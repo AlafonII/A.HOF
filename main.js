@@ -68,9 +68,20 @@ function makeLayer(name) {
     id,
     name: name || "Layer " + id,
     opacity: 1,
-    blend: "normal", // "normal" | "multiply"
+    // Default to MULTIPLY: on a light background this gives true subtractive /
+    // overprint mixing (blue+yellow->green, yellow+red->orange, many overlaps
+    // ->dark brown), matching the colour reference. SCREEN (additive) is offered
+    // for the dark depth-grid look.
+    blend: "multiply", // "normal" | "multiply" | "screen"
     visible: true,
   };
+}
+
+// Maps a layer blend name to the p5 blendMode constant.
+function blendConst(name) {
+  if (name === "multiply") return MULTIPLY;
+  if (name === "screen") return SCREEN;
+  return BLEND;
 }
 // Guarantee at least one layer exists and that `activeLayerId` is valid.
 function ensureLayers() {
@@ -126,6 +137,7 @@ function deleteLayer(id) {
   const fallback = layers[Math.min(i, layers.length - 1)].id;
   for (const f of frames) {
     for (const r of f.ropes) if (r.layerId === id) r.layerId = fallback;
+    for (const p of f.poles) if (p.layerId === id) p.layerId = fallback;
   }
   if (activeLayerId === id) activeLayerId = fallback;
   rebuildLayerPanel();
@@ -903,7 +915,7 @@ function matchRopes(fromRopes, toRopes) {
 function paintShapes(shapes, ropeThickness) {
   shapes.sort((a, b) => (a.z || 0) - (b.z || 0) || a.invScore - b.invScore);
   for (const s of shapes) {
-    blendMode(s.blend === "multiply" ? MULTIPLY : BLEND);
+    blendMode(blendConst(s.blend));
     drawClosedShape(window, s.pts, s.col, ropeThickness, s.opacity);
   }
   blendMode(BLEND);
@@ -1036,8 +1048,16 @@ function updatePhysics(currentTension) {
   for (let rope of ropes) if (!rope.frozen) rope.smoothOutline(poles);
 }
 
+// True when a peg belongs to the active layer (or to no layer at all, i.e. a
+// shared peg from an older project). Pegs are layer-focused: you only see and
+// edit the active layer's pegs, so deleting one never touches another layer.
+function poleOnActiveLayer(p) {
+  return p.layerId == null || p.layerId === activeLayerId;
+}
+
 function drawPoles() {
   for (let pole of poles) {
+    if (!poleOnActiveLayer(pole)) continue;
     pole.draw();
   }
 }
@@ -1050,9 +1070,9 @@ function drawRopes(ropeThickness) {
     if (!layer.visible) continue;
     const inLayer = ropes.filter((r) => r.layerId === layer.id);
     if (inLayer.length === 0) continue;
-    // MULTIPLY makes overlapping colours darken-blend (the colour reference);
-    // NORMAL keeps straight alpha-over (the depth-grid / B&W reference).
-    blendMode(layer.blend === "multiply" ? MULTIPLY : BLEND);
+    // MULTIPLY darken-blends overlaps (colour reference); SCREEN lighten-blends
+    // (dark depth-grid look); NORMAL is straight alpha-over.
+    blendMode(blendConst(layer.blend));
     for (const rope of inLayer) {
       // Depth-grid copies keep their own width; live shapes track the slider.
       if (!rope.frozen) rope.strokeW = ropeThickness;
@@ -1303,13 +1323,15 @@ function initializeUI() {
     document.querySelector(".threshhold-output").textContent =
       uiElements.thresholdSlider.value;
   });
-  // Rows/cols only configure the peg-grid generator; it's applied on demand via
-  // the "fill peg grid" button, not on every slider nudge.
+  // Rows/cols configure the peg-grid generator; it's applied on demand via the
+  // "fill peg grid" button, not on every slider nudge.
   uiElements.offsetSlider.addEventListener("input", () => {
+    gridSettings.rows = parseInt(uiElements.offsetSlider.value, 10) || gridSettings.rows;
     document.querySelector(".offset-output").textContent =
       uiElements.offsetSlider.value;
   });
   uiElements.chaosSlider.addEventListener("input", () => {
+    gridSettings.cols = parseInt(uiElements.chaosSlider.value, 10) || gridSettings.cols;
     document.querySelector(".chaos-output").textContent =
       uiElements.chaosSlider.value;
   });
@@ -1467,11 +1489,13 @@ function shiftSelected(dx, dy) {
 // the black-and-white reference fakes depth: bright in front, progressively
 // darker toward the back. The copies are frozen (no physics) so they hold still.
 const depthGrid = {
-  steps: 6, // how many layers stacked behind the front
+  steps: 6, // how many depth copies stacked behind the front (capped low)
   falloff: 0.16, // brightness lerp toward the background per step (0..1)
   offset: 7, // pixel shift per step (parallax)
   rotate: 2, // degrees of rotation per step
+  active: false, // once built, depth re-applies live as the values change
 };
+const DEPTH_MAX_STEPS = 12; // keep the number of generated copies controlled
 
 // Rotates a rope's outline about its centroid by `deg` then translates it.
 function transformRopeJoints(rope, dx, dy, deg) {
@@ -1488,23 +1512,47 @@ function transformRopeJoints(rope, dx, dy, deg) {
   }
 }
 
-// Builds the depth grid from the current board's live shapes. They stay as the
-// bright front; `steps` darker, offset copies are stacked into new layers behind
-// them. Run it again to add another set further back.
-function buildDepthGrid() {
+// Removes the current depth grid (all frozen copies + the single depth layer)
+// without touching the live front shapes or recording undo. Used internally
+// before every rebuild so depth stays a clean, single, re-derived layer.
+function clearDepthGridSilent() {
+  for (const f of frames) f.ropes = f.ropes.filter((r) => !r.frozen);
+  ropes = frames[currentFrameIndex].ropes;
+  layers = layers.filter((l) => !l.isDepth);
+  ensureLayers();
+}
+
+// (Re)builds the depth grid from the live shapes into ONE layer behind the
+// active/front layer: `steps` progressively darker, offset, rotated FROZEN
+// copies, deepest first. Front stays brightest; each copy fades toward the
+// background colour (the brightness‑falloff depth fake of the B&W reference).
+// `silent` skips the undo snapshot — used while a slider is being dragged.
+function buildDepthGrid(silent) {
+  clearDepthGridSilent();
   const source = ropes.filter((r) => !r.frozen);
   if (source.length === 0) {
-    alert("Draw at least one shape first, then build a depth grid from it.");
+    if (!silent) {
+      depthGrid.active = false;
+      alert("Draw at least one shape first, then build a depth grid from it.");
+    }
+    rebuildLayerPanel();
     return;
   }
-  const steps = Math.max(1, Math.round(depthGrid.steps));
+  depthGrid.active = true;
+  const steps = constrain(Math.round(depthGrid.steps), 1, DEPTH_MAX_STEPS);
   const falloff = depthGrid.falloff;
-  const insertAt = layers.findIndex((l) => l.id === activeLayerId);
-  const at = insertAt < 0 ? 0 : insertAt;
 
-  for (let k = 1; k <= steps; k++) {
+  const depthLayer = makeLayer("Depth");
+  depthLayer.isDepth = true;
+  // On a dark canvas, SCREEN (additive) brightens overlaps like the black depth
+  // reference; on a light canvas straight alpha-over reads as depth.
+  depthLayer.blend = currentColors.bgMain[2] < 50 ? "screen" : "normal";
+  const at = Math.max(0, layers.findIndex((l) => l.id === activeLayerId));
+  layers.splice(at, 0, depthLayer);
+
+  // Deepest copy first so the depth layer's array order runs back → front.
+  for (let k = steps; k >= 1; k--) {
     const factor = Math.min(1, k * falloff); // 0 = front colour, 1 = background
-    const depthLayer = makeLayer("Depth " + k);
     for (const src of source) {
       const copy = deepCopyRope(src);
       copy.uid = nextRopeUid();
@@ -1517,31 +1565,23 @@ function buildDepthGrid() {
       transformRopeJoints(copy, k * depthGrid.offset, k * depthGrid.offset, k * depthGrid.rotate);
       ropes.push(copy);
     }
-    // Inserting each successive step at the same index pushes earlier steps
-    // further back, leaving order back→front: deepest … nearest … front.
-    layers.splice(at, 0, depthLayer);
   }
   commitFrame();
   rebuildLayerPanel();
-  saveState();
+  if (!silent) saveState();
 }
 
-// Removes every depth-grid copy (all frozen shapes) and the now-empty depth
-// layers, leaving the live front shapes untouched.
+// Re-applies the depth grid live when a depth value changes, but only once it's
+// been turned on (built at least once) and there are live shapes to derive from.
+function applyDepthGridLive(silent) {
+  if (!depthGrid.active) return;
+  buildDepthGrid(silent);
+}
+
+// Removes the depth grid and turns live re-apply off.
 function clearDepthGrid() {
-  for (const f of frames) f.ropes = f.ropes.filter((r) => !r.frozen);
-  ropes = frames[currentFrameIndex].ropes;
-  // Drop any layer that no longer has shapes on any board and isn't the active
-  // or last remaining layer.
-  const usedLayerIds = new Set();
-  for (const f of frames) for (const r of f.ropes) usedLayerIds.add(r.layerId);
-  layers = layers.filter(
-    (l, i) =>
-      usedLayerIds.has(l.id) ||
-      l.id === activeLayerId ||
-      (i === layers.length - 1 && layers.length === 1)
-  );
-  ensureLayers();
+  depthGrid.active = false;
+  clearDepthGridSilent();
   rebuildLayerPanel();
   saveState();
 }
@@ -1661,11 +1701,14 @@ function clearPegs() {
   saveState();
 }
 
-function addPole(x, y) {
+function addPole(x, y, generated) {
   const newPole = new Pole(x, y, gridParams.poleRadius);
   newPole.isEnabled = true;
   newPole.id = poles.length;
   newPole.lastSelected = false;
+  // Generated pegs belong to the peg-grid and are re-laid when spacing/rows/cols
+  // change; manually placed circles are left alone.
+  newPole.generated = !!generated;
   poles.push(newPole);
 }
 
@@ -1678,19 +1721,45 @@ function deletePoles(polesToDelete) {
 }
 
 function initializePoles() {
-  poles = [];
-  console.log("Poles initialized");
-  const gp = calculateGridParameters();
-  for (let r = 0; r < gp.gridRows; r++) {
-    for (let c = 0; c < gp.gridCols; c++) {
-      const x = gp.paddingHorizontal + c * gp.cellSize;
-      const y = gp.paddingVertical + r * gp.cellSize;
-      // Land each peg centre exactly on a snap-grid intersection.
-      const s = snapToGrid(x, y);
-      addPole(s.x, s.y);
+  // Peg spacing IS the uniform gap between adjacent peg centres (above, below,
+  // left, right). The rows×cols block is centred on the canvas, so changing the
+  // spacing cleanly changes the gap while pegs stay evenly distributed. The snap
+  // grid is anchored to this same block so peg centres sit on its intersections.
+  // Keep manual circles and other layers' pegs; only (re)lay the active layer's
+  // generated peg grid, so changing spacing/rows/cols updates it live without
+  // wiping hand-placed circles.
+  poles = poles.filter((p) => !(p.generated && poleOnActiveLayer(p)));
+  const spacing = gridSettings.cellSize;
+  const rows = gridSettings.rows;
+  const cols = gridSettings.cols;
+  const totalW = (cols - 1) * spacing;
+  const totalH = (rows - 1) * spacing;
+  const startX = (width - totalW) / 2;
+  const startY = (height - totalH) / 2;
+  gridParams.paddingHorizontal = startX;
+  gridParams.paddingVertical = startY;
+  // Peg radius scales with the gap: tighter spacing -> smaller pegs -> more
+  // isolated shapes (per the reference).
+  gridParams.poleRadius = (spacing / 2) * 0.75;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      addPole(startX + c * spacing, startY + r * spacing, true);
     }
   }
   commitFrame();
+}
+
+// True when the active layer currently has a generated peg grid (so spacing /
+// rows / cols changes should re-lay it live).
+function hasActiveGeneratedGrid() {
+  return poles.some((p) => p.generated && poleOnActiveLayer(p));
+}
+
+// Re-lay the live peg grid (and refresh undo) if one exists on the active layer.
+function refreshPegGridLive() {
+  if (!hasActiveGeneratedGrid()) return;
+  initializePoles();
+  saveState();
 }
 
 // --- Event Handlers ---
@@ -1751,6 +1820,7 @@ function ropeAtPoint(x, y, tol) {
 function selectableAtPoint(x, y) {
   for (let i = poles.length - 1; i >= 0; i--) {
     const p = poles[i];
+    if (!poleOnActiveLayer(p)) continue;
     if (p.pos && dist(x, y, p.pos.x, p.pos.y) < p.radius + 5) return true;
   }
   const grab = poleSettings.defaultRadius * 0.45;
@@ -1874,6 +1944,7 @@ function pressSelectTool() {
     const pole = poles[i];
     pole.lastSelected = false;
     if (!pole.pos) continue;
+    if (!poleOnActiveLayer(pole)) continue;
     if (dist(mouseX, mouseY, pole.pos.x, pole.pos.y) < pole.radius + 5) {
       clicked = pole;
       pole.lastSelected = true;
@@ -1889,6 +1960,7 @@ function pressSelectTool() {
       const dup = new Pole(clicked.pos.x, clicked.pos.y, clicked.radius);
       dup.isEnabled = clicked.isEnabled;
       dup.assignedRopeUid = clicked.assignedRopeUid;
+      dup.layerId = clicked.layerId;
       dup.id = poles.length;
       poles.push(dup);
       selectedPoles = [dup];
@@ -2051,6 +2123,7 @@ function mouseDragged() {
     if (!keyIsDown(SHIFT)) selectedPoles = [];
     hoverPoles = [];
     for (const pole of poles) {
+      if (!poleOnActiveLayer(pole)) continue;
       if (
         pole.pos.x >= rX &&
         pole.pos.x <= rX + rW &&
@@ -2149,6 +2222,7 @@ function mouseReleased() {
     const rH = abs(interactionState.selectionStartY - mouseY);
     if (!keyIsDown(SHIFT)) selectedPoles = [];
     for (const pole of poles) {
+      if (!poleOnActiveLayer(pole)) continue;
       if (
         pole.pos.x >= rX &&
         pole.pos.x <= rX + rW &&
@@ -2687,7 +2761,7 @@ function initLayersDepthAndCanvas() {
     });
   }
 
-  // Grid spacing / density.
+  // Grid spacing / density — re-lays the peg grid live if one exists.
   const spacing = document.getElementById("grid-spacing-slider");
   if (spacing) {
     spacing.value = gridSettings.cellSize;
@@ -2696,10 +2770,25 @@ function initLayersDepthAndCanvas() {
     spacing.addEventListener("input", () => {
       setGridSpacing(parseFloat(spacing.value));
       if (out) out.textContent = gridSettings.cellSize;
+      if (hasActiveGeneratedGrid()) initializePoles();
+    });
+    spacing.addEventListener("change", () => {
+      if (hasActiveGeneratedGrid()) saveState();
     });
   }
+  // Rows/cols also re-lay the live peg grid (handlers set gridSettings above).
+  if (uiElements.offsetSlider)
+    uiElements.offsetSlider.addEventListener("input", () => {
+      if (hasActiveGeneratedGrid()) initializePoles();
+    });
+  if (uiElements.chaosSlider)
+    uiElements.chaosSlider.addEventListener("input", () => {
+      if (hasActiveGeneratedGrid()) initializePoles();
+    });
 
-  // Depth-grid parameters.
+  // Depth-grid parameters. Once depth is on, changing any value re-applies it
+  // live (no need to keep clicking "build"). 'input' is live (no undo spam),
+  // 'change' records one undo step.
   const wireDepth = (id, outSel, key, fmt) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -2707,16 +2796,53 @@ function initLayersDepthAndCanvas() {
     el.addEventListener("input", () => {
       depthGrid[key] = parseFloat(el.value);
       if (out) out.textContent = fmt ? fmt(el.value) : el.value;
+      applyDepthGridLive(true);
     });
+    el.addEventListener("change", () => applyDepthGridLive(false));
   };
   wireDepth("depth-steps-slider", ".depth-steps-output", "steps");
   wireDepth("depth-falloff-slider", ".depth-falloff-output", "falloff");
   wireDepth("depth-offset-slider", ".depth-offset-output", "offset");
   wireDepth("depth-rotate-slider", ".depth-rotate-output", "rotate", (v) => v + "°");
-  addClickHandler("ui-depth-build", buildDepthGrid);
+  addClickHandler("ui-depth-build", () => buildDepthGrid(false));
   addClickHandler("ui-depth-clear", clearDepthGrid);
 
   rebuildLayerPanel();
+  linkSliderNumbers();
+}
+
+// Pairs every range slider with an optional number input (markup carries
+// `data-slider="<sliderId>"`). Dragging the slider updates the number; typing a
+// number (or pressing enter) drives the slider and fires its input/change
+// handlers, clamped to the slider's min/max. This gives slider + direct numeric
+// entry everywhere, without duplicating each control's logic.
+function linkSliderNumbers() {
+  document.querySelectorAll("input[type=number][data-slider]").forEach((num) => {
+    const slider = document.getElementById(num.dataset.slider);
+    if (!slider || num.dataset.linked) return;
+    num.dataset.linked = "1";
+    if (!num.getAttribute("min") && slider.min) num.min = slider.min;
+    if (!num.getAttribute("max") && slider.max) num.max = slider.max;
+    if (!num.getAttribute("step") && slider.step) num.step = slider.step;
+    num.value = slider.value;
+    slider.addEventListener("input", () => {
+      if (document.activeElement !== num) num.value = slider.value;
+    });
+    const push = (fireChange) => {
+      if (num.value === "" || num.value === "-") return;
+      let v = parseFloat(num.value);
+      if (isNaN(v)) return;
+      const mn = parseFloat(slider.min);
+      const mx = parseFloat(slider.max);
+      if (!isNaN(mn)) v = Math.max(mn, v);
+      if (!isNaN(mx)) v = Math.min(mx, v);
+      slider.value = v;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      if (fireChange) slider.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    num.addEventListener("input", () => push(false));
+    num.addEventListener("change", () => push(true));
+  });
 }
 
 // Renders the Layers panel: one row per layer (top of the list = front), with
@@ -2773,9 +2899,19 @@ function rebuildLayerPanel() {
       move.appendChild(up);
       move.appendChild(down);
 
-      const ctrls = document.createElement("div");
-      ctrls.className = "layer-ctrls";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "layer-del";
+      del.textContent = "×";
+      del.title = "Delete layer";
+      del.addEventListener("click", () => deleteLayer(l.id));
 
+      // Opacity row: slider + direct numeric entry.
+      const opRow = document.createElement("div");
+      opRow.className = "layer-ctrls";
+      const opLabel = document.createElement("span");
+      opLabel.className = "layer-sublabel";
+      opLabel.textContent = "opacity";
       const op = document.createElement("input");
       op.type = "range";
       op.className = "slider layer-op";
@@ -2784,14 +2920,38 @@ function rebuildLayerPanel() {
       op.step = "1";
       op.value = Math.round(l.opacity * 100);
       op.title = "Layer opacity";
-      op.addEventListener("input", () => {
-        l.opacity = parseFloat(op.value) / 100;
+      const opNum = document.createElement("input");
+      opNum.type = "number";
+      opNum.className = "num layer-num";
+      opNum.min = "0";
+      opNum.max = "100";
+      opNum.step = "1";
+      opNum.value = Math.round(l.opacity * 100);
+      const setOp = (v) => {
+        v = constrain(Math.round(v), 0, 100);
+        l.opacity = v / 100;
+        op.value = v;
+        opNum.value = v;
+      };
+      op.addEventListener("input", () => setOp(parseFloat(op.value)));
+      opNum.addEventListener("input", () => {
+        if (opNum.value !== "") setOp(parseFloat(opNum.value));
       });
+      opRow.appendChild(opLabel);
+      opRow.appendChild(op);
+      opRow.appendChild(opNum);
 
+      // Blend row: the Normal / Multiply / Screen control lives cleanly inside
+      // the layer block, not floating beside it.
+      const blendRow = document.createElement("div");
+      blendRow.className = "layer-ctrls";
+      const blendLabel = document.createElement("span");
+      blendLabel.className = "layer-sublabel";
+      blendLabel.textContent = "blend";
       const blend = document.createElement("select");
       blend.className = "layer-blend";
       blend.title = "Blend mode";
-      for (const mode of ["normal", "multiply"]) {
+      for (const mode of ["normal", "multiply", "screen"]) {
         const o = document.createElement("option");
         o.value = mode;
         o.textContent = mode;
@@ -2801,22 +2961,19 @@ function rebuildLayerPanel() {
       blend.addEventListener("change", () => {
         l.blend = blend.value;
       });
+      blendRow.appendChild(blendLabel);
+      blendRow.appendChild(blend);
 
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "layer-del";
-      del.textContent = "×";
-      del.title = "Delete layer";
-      del.addEventListener("click", () => deleteLayer(l.id));
+      const head = document.createElement("div");
+      head.className = "layer-head";
+      head.appendChild(vis);
+      head.appendChild(name);
+      head.appendChild(move);
+      head.appendChild(del);
 
-      ctrls.appendChild(op);
-      ctrls.appendChild(blend);
-      ctrls.appendChild(del);
-
-      row.appendChild(vis);
-      row.appendChild(name);
-      row.appendChild(move);
-      row.appendChild(ctrls);
+      row.appendChild(head);
+      row.appendChild(opRow);
+      row.appendChild(blendRow);
       list.appendChild(row);
     }
   }
@@ -2849,8 +3006,8 @@ function syncShapeControls() {
   if (opSlider) {
     const v = selectedRope ? selectedRope.opacity : activeOpacity;
     opSlider.value = Math.round((v != null ? v : 0.9) * 100);
-    const out = document.querySelector(".shape-opacity-output");
-    if (out) out.textContent = opSlider.value + "%";
+    const num = document.getElementById("shape-opacity-num");
+    if (num && document.activeElement !== num) num.value = opSlider.value;
   }
   populateShapeLayerSelect();
 }
@@ -2931,6 +3088,7 @@ function serializeProject() {
       opacity: l.opacity,
       blend: l.blend,
       visible: l.visible,
+      isDepth: !!l.isDepth,
     })),
     activeLayerId,
     frames: frames.map((f) => ({
@@ -2940,6 +3098,8 @@ function serializeProject() {
         radius: p.radius,
         isEnabled: p.isEnabled,
         assignedRopeUid: p.assignedRopeUid ?? null,
+        layerId: p.layerId ?? null,
+        generated: !!p.generated,
       })),
       ropes: f.ropes.map((r) => ({
         uid: r.uid,
@@ -2968,6 +3128,8 @@ function poleFromData(d) {
   const p = new Pole(d.x, d.y, d.radius);
   p.isEnabled = d.isEnabled !== false;
   p.assignedRopeUid = d.assignedRopeUid ?? null;
+  p.layerId = d.layerId ?? null;
+  p.generated = !!d.generated;
   return p;
 }
 
@@ -3015,8 +3177,9 @@ function loadProject(obj) {
       id: l.id,
       name: l.name || "Layer " + l.id,
       opacity: typeof l.opacity === "number" ? l.opacity : 1,
-      blend: l.blend === "multiply" ? "multiply" : "normal",
+      blend: ["multiply", "screen", "normal"].includes(l.blend) ? l.blend : "multiply",
       visible: l.visible !== false,
+      isDepth: !!l.isDepth,
     }));
     reserveLayerIds(layers.map((l) => l.id));
     activeLayerId =
@@ -3026,6 +3189,13 @@ function loadProject(obj) {
     activeLayerId = layers[0].id;
   }
   ensureLayers();
+  // If a saved depth layer came back, leave depth live re-apply on.
+  depthGrid.active = layers.some((l) => l.isDepth);
+  // The active layer must never be the (frozen) depth layer.
+  if (getLayer(activeLayerId) && getLayer(activeLayerId).isDepth) {
+    const live = layers.filter((l) => !l.isDepth);
+    if (live.length) activeLayerId = live[live.length - 1].id;
+  }
   // Snap any rope pointing at a missing layer onto the back layer.
   const validLayerIds = new Set(layers.map((l) => l.id));
   for (const f of frames) {
@@ -3087,6 +3257,8 @@ function deepCopyPole(originalPole) {
   copiedPole.lastSelected = originalPole.lastSelected;
   copiedPole.id = originalPole.id;
   copiedPole.assignedRopeUid = originalPole.assignedRopeUid ?? null;
+  copiedPole.layerId = originalPole.layerId ?? null;
+  copiedPole.generated = !!originalPole.generated;
   return copiedPole;
 }
 
