@@ -202,9 +202,11 @@
             <span class="caret">▾</span>
           </summary>
           <div class="panel-body">
+            <p class="panel-note">Off: the PNG export matches the on-screen colours
+              exactly. On: a brighter gamma-correct linear overprint for the PNG.</p>
             <label class="toggle-row">
               <span>vivid blend (linear light)</span>
-              <input type="checkbox" id="vivid-toggle" checked />
+              <input type="checkbox" id="vivid-toggle" />
             </label>
             <div class="slider-row">
               <output class="slider-output"><p>ink strength:</p></output>
@@ -433,8 +435,13 @@
         <div id="canvas"></div>
 
         <!-- Layers preview strip: a small thumbnail per layer along the bottom
-             (front layer at the left). Click to make active; eye to hide. -->
-        <div id="layer-thumbs" class="layer-thumbs"></div>
+             (front layer at the right). Click to make active; eye to hide; the
+             arrow docks/undocks the whole strip. -->
+        <div id="layer-thumbs-wrap" class="layer-thumbs-wrap">
+          <button id="layer-thumbs-dock" type="button" class="layer-thumbs-dock"
+            title="Hide layer previews">▾</button>
+          <div id="layer-thumbs" class="layer-thumbs"></div>
+        </div>
       </div>
     </main>
   </body>

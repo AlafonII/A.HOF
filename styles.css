@@ -331,42 +331,67 @@ details.collapsible[open] > summary .caret {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
-/* ---------------- Bottom layer thumbnails (Photoshop/Illustrator-style) ---- */
-.layer-thumbs {
+/* ---------------- Bottom layer thumbnails (clean, docked bottom-right) ------ */
+.layer-thumbs-wrap {
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 12px;
   bottom: 10px;
   z-index: 9;
   display: flex;
-  gap: 8px;
-  max-width: calc(100% - 120px);
-  padding: 6px 8px;
-  overflow-x: auto;
-  background: rgba(20, 22, 26, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
-  backdrop-filter: blur(6px);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: calc(100% - 90px);
 }
 
-.layer-thumbs:empty {
+/* Small dock/undock arrow above the strip. */
+.layer-thumbs-dock {
+  width: 22px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(20, 22, 26, 0.7);
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.layer-thumbs {
+  display: flex;
+  /* Front layer sits at the far right; the strip grows in from the right. */
+  flex-direction: row-reverse;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  /* No grey container behind the previews. */
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+/* Docked: hide the previews, keep the little arrow to bring them back. */
+.layer-thumbs-wrap.docked .layer-thumbs {
   display: none;
 }
 
+/* Each preview: a clean white thumbnail with a very thin, faint dark outline. */
 .thumb-tile {
+  position: relative;
   flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 7px;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  border-radius: 4px;
+  background: #fff;
   cursor: pointer;
+  line-height: 0;
 }
 
 .thumb-tile.active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent) inset;
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .thumb-tile.off {
@@ -381,36 +406,46 @@ details.collapsible[open] > summary .caret {
   background: #fff;
 }
 
-.thumb-bar {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
+/* Small visibility eye, tucked in the top-left corner of the thumbnail. */
 .thumb-eye {
-  width: 18px;
-  height: 18px;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.85);
-  background: transparent;
+  font-size: 10px;
+  line-height: 1;
+  color: rgba(20, 22, 26, 0.7);
+  background: rgba(255, 255, 255, 0.7);
   border: 0;
-  border-radius: 4px;
+  border-radius: 3px;
   cursor: pointer;
 }
 
 .thumb-eye.off {
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
-.thumb-label {
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.85);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Small layer-number badge, top-right corner of the preview. */
+.thumb-num {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  min-width: 13px;
+  height: 14px;
+  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: rgba(20, 22, 26, 0.8);
+  background: rgba(255, 255, 255, 0.8);
+  border-radius: 3px;
 }
 
 .layer-move button,

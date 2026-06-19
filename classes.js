@@ -126,9 +126,8 @@ class Rope {
         interactionState.draggedJoint
       ) {
         // Move the grabbed edge of the band rigidly with the cursor so it can be
-        // draped over another peg and catch on it. Cursor is mapped to world
-        // (drawing) space so dragging stays accurate under pan/zoom.
-        joint.pos.set(wmx() + pin.ox, wmy() + pin.oy);
+        // draped over another peg and catch on it.
+        joint.pos.set(mouseX + pin.ox, mouseY + pin.oy);
         joint.vel.set(0, 0);
       } else {
         joint.update();
@@ -414,14 +413,14 @@ class Pole {
     // --- Pole drawing logic for 'pole_adjust' mode ---
     if (interactionState.currentMode === "pole_adjust") {
       if (!interactionState.isDraggingSelection) {
-        if (dist(wmx(), wmy(), this.pos.x, this.pos.y) < this.radius + 5) {
+        if (dist(mouseX, mouseY, this.pos.x, this.pos.y) < this.radius + 5) {
           closestPole = true;
           foundClosestPole = true;
         }
-        interactionState.selectionStartX = wmx();
-        interactionState.selectionStartY = wmy();
-        interactionState.selectionEndX = wmx();
-        interactionState.selectionEndY = wmy();
+        interactionState.selectionStartX = mouseX;
+        interactionState.selectionStartY = mouseY;
+        interactionState.selectionEndX = mouseX;
+        interactionState.selectionEndY = mouseY;
       }
 
       // Style for selected poles

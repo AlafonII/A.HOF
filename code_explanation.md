@@ -57,26 +57,24 @@ Two paths:
   morph (layer‑ordered, per‑shape opacity + blend via `paintShapes`), returns.
   It does **not** draw the grid or the background image — so neither appears in
   GIF/video capture.
-- **Editing**: `background(bgMain)` → `updatePhysics` (substeps + `smoothOutline`,
-  **skips `frozen` ropes**) → (under the **view transform**) reference image +
-  grid → **the shape stack** (vivid linear‑light compositor `paintVivid`, or the
-  legacy per‑layer `drawRopesOnly` when vivid is off) → (under the view transform)
-  poles → assignment overlay → align guides → circle ghost → sketch line →
-  selection outline/marquee → trashcan (**screen space**) → UI text → context bar
-  → live layer thumbnails (every 15 frames).
+- **Editing**: `background(bgMain)` → `drawBackgroundImage()` → grid →
+  `updatePhysics` (substeps + `smoothOutline`, **skips `frozen` ropes**) → poles →
+  **the shape stack** (native `drawRopesOnly`) → sketch line → assignment overlay →
+  align guides → circle ghost → marquee → trashcan → UI text → context bar → live
+  layer thumbnails (every 15 frames). Everything draws in plain screen
+  coordinates (`mouseX`/`mouseY`) — there is **no view transform**.
+- The **live canvas uses the native p5 render** (`drawRopesOnly` with the canvas
+  blend modes): sharp and full‑resolution. The vivid linear‑light compositor
+  (`paintVivid`) is a software per‑pixel pass used **only for the PNG export**
+  (running it live blitted a CSS‑resolution buffer onto a hi‑DPI canvas, which
+  blurred the wrap and dropped the fill).
 
-### Canvas view (Photoshop‑style pan & zoom)
-- A global `view = {x, y, scale}` maps world (drawing) coordinates to screen:
-  `screen = world * scale + offset`. World content is drawn inside
-  `push(); applyViewTransform(); … pop()`; the background fill and the trashcan
-  stay in screen space. **Nothing about the shapes changes — only the view.**
-- **Middle mouse button drags** to pan (`isPanning`, `mouseDragged` adds
-  `mouseX-pmouseX`). **Scroll wheel zooms** toward the cursor (`zoomViewAt` keeps
-  the world point under the pointer fixed), clamped to `[VIEW_MIN_SCALE,
-  VIEW_MAX_SCALE]`. **`0`** resets the view to 1:1.
-- **Scroll only resizes a circle when a circle is selected** (Select tool); with
-  nothing/anything else selected scroll zooms. Every tool/interaction reads the
-  cursor in world space via `wmx()`/`wmy()` (= `(mouseX-view.x)/view.scale`).
+### Canvas controls
+- **Pan/zoom of the artboard was removed** — it interfered with the blob/wrap
+  logic. The canvas is a fixed 1:1 view; all interaction is in screen space.
+- **Scroll wheel** sizes the to‑be‑placed circle (Circle tool) or resizes the
+  selected circle(s) (Select tool) — the original behaviour. It never moves or
+  scales the artboard.
 - **All‑circle diameter** (`#all-diameter-slider`, Background & grid panel) sets
   the radius of every circle on the board at once.
 
@@ -119,9 +117,9 @@ muddies** overlaps (red over blue → near‑black). The vivid compositor
 (`vivInk`), decodes its pixels to linear RGB (`SRGB2LIN` LUT), applies the
 layer's blend there with the W3C blend formula, accumulates straight‑alpha
 linear values, then re‑encodes to sRGB (`lin2srgb255`) and blits over the target
-with source‑over. It runs **only over the content's screen‑space bounding box**
-(`screenContentRect`) so it stays affordable live. Three controls (Colour
-blending panel):
+with source‑over. It is used by the **PNG export** (over the export bounding
+box); the live canvas uses the native blend. Three controls (Colour blending
+panel):
 - **ink strength** (`inkStrength`, ~0.85) — treats multiply/screen fills as
   translucent printing ink so heavy overlaps stay luminous instead of crushing.
 - **shadow lift** (`shadowFloor`) — a floor on the composited result so the
@@ -130,9 +128,10 @@ blending panel):
   pink and a clean yellow whose overlaps make bright green / orange / violet
   (pure RGB primaries multiply to mud; process inks don't). Click a swatch to set
   the current ink / recolour the selected line.
-The same compositor renders the **PNG export**, so exports preserve the exact
-vivid colours. Negatives erase to transparency inside each layer's buffer.
-Toggle vivid off to fall back to the legacy per‑layer sRGB `drawRopesOnly` path.
+The compositor renders the **PNG export** (its buffers are forced to
+`pixelDensity(1)` so the per‑pixel read/write is deterministic and 1:1); the live
+canvas stays on the native sharp blend. Toggle vivid off to export with the plain
+sRGB `paintExport` path instead.
 - **Depth grids** (`buildDepthGrid`): rebuilds into **one** layer behind the
   front (capped `DEPTH_MAX_STEPS = 12`), stacking that many darker/offset/rotated
   **frozen** copies of the live shapes, deepest first, each lerped toward
@@ -276,8 +275,12 @@ delete) plus an opacity row and a **blend** row.
   afterward (deleting a peg on one never touches the other).
 - **Bottom thumbnail strip** (`renderLayerThumbs` builds the DOM,
   `refreshThumbImages` repaints the tile canvases every 15 frames via
-  `paintLayerThumb`/`thumbFrame`): a live miniature per layer (front at the left);
-  click a tile to make it active, eye toggles visibility.
+  `paintLayerThumb`): clean white tiles with a thin faint outline, docked
+  bottom‑left (front layer at the left). Each tile **centres that layer's own
+  content** (`thumbFrame(layerId)` frames just that layer, independent of the
+  artboard's on‑screen position), with a small visibility eye in the corner and
+  no text label. `thumbBuf` is `pixelDensity(1)` so the copy is 1:1 on any
+  display. Click a tile to make the layer active.
 `syncShapeControls`/`populateShapeLayerSelect` mirror the selected shape (depth
 layers are excluded as assignment targets).
 
@@ -289,12 +292,22 @@ clamps to the slider range, sets the slider and fires its `input`/`change`
 handlers, so all existing slider logic is reused. The per‑layer opacity row is
 bound inline in `rebuildLayerPanel`.
 
+## Known‑working (regression fixes, verified headless)
+Pan/zoom of the artboard was **removed** (it broke the blob/wrap logic); the
+canvas is back to a fixed 1:1 screen‑space view and the scroll wheel resizes
+circles (original behaviour). Live fills are visible and the wraps are sharp
+(native render path, not the hi‑DPI software compositor); peg/wrapping physics is
+byte‑identical to the last‑good commit; white‑on‑black visible (autoBlend→screen);
+a fresh pegboard is centred on the canvas; bottom previews are clean white tiles
+(no grey container, thin outline, no label) each centring its own layer, docked
+bottom‑left; PNG/SVG export auto‑sized and colour‑accurate (vivid composites at
+density 1).
+
 ## Known‑working (verified, headless browser — this session)
 Transparent negative cut‑out (erases to alpha 0; reveals the layer behind it);
 white‑on‑black auto‑blend (dark bg flips auto layers to SCREEN + syncs canvas
 CSS bg, light bg back to MULTIPLY); sequential layer numbering (Layer 1/2/3, no
-gaps); pan/zoom math (zoom‑to‑cursor keeps the world point fixed); scroll resizes
-a circle only when one is selected, else zooms; new‑layer peg inheritance (copies
+gaps); new‑layer peg inheritance (copies
 the active layer's pegs, then independent — deleting one doesn't affect the
 other); bottom layer thumbnails render per layer; per‑layer colour swatch +
 visibility; PNG/SVG export auto‑sized to content (200‑Ø circle → 256×253) and
