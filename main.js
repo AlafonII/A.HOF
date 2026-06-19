@@ -179,10 +179,19 @@ function deleteLayer(id) {
   if (i < 0) return;
   layers.splice(i, 1);
   const fallback = layers[Math.min(i, layers.length - 1)].id;
+  // Delete the shapes AND pegs that lived on this layer — they go away with the
+  // layer instead of being moved onto a remaining layer. (Shared pegs with no
+  // layer, layerId == null, are kept.)
   for (const f of frames) {
-    for (const r of f.ropes) if (r.layerId === id) r.layerId = fallback;
-    for (const p of f.poles) if (p.layerId === id) p.layerId = fallback;
+    f.ropes = f.ropes.filter((r) => r.layerId !== id);
+    f.poles = f.poles.filter((p) => p.layerId !== id);
   }
+  // Re-point the live arrays at the current frame's now-filtered arrays.
+  poles = frames[currentFrameIndex].poles;
+  ropes = frames[currentFrameIndex].ropes;
+  // Drop any selection that referenced the deleted content.
+  selectedPoles = selectedPoles.filter((p) => p.layerId !== id);
+  if (selectedRope && selectedRope.layerId === id) selectedRope = null;
   if (activeLayerId === id) activeLayerId = fallback;
   rebuildLayerPanel();
   saveState();
