@@ -57,10 +57,28 @@ Two paths:
   morph (layer‑ordered, per‑shape opacity + blend via `paintShapes`), returns.
   It does **not** draw the grid or the background image — so neither appears in
   GIF/video capture.
-- **Editing**: `background(bgMain)` → `drawBackgroundImage()` → grid →
-  `updatePhysics` (substeps + `smoothOutline`, **skips `frozen` ropes**) →
-  poles → ropes (**layer by layer** via `drawRopes`) → assignment overlay →
-  align guides → circle ghost → marquee → trashcan → UI text → context bar.
+- **Editing**: `background(bgMain)` → `updatePhysics` (substeps + `smoothOutline`,
+  **skips `frozen` ropes**) → (under the **view transform**) reference image +
+  grid → **the shape stack** (vivid linear‑light compositor `paintVivid`, or the
+  legacy per‑layer `drawRopesOnly` when vivid is off) → (under the view transform)
+  poles → assignment overlay → align guides → circle ghost → sketch line →
+  selection outline/marquee → trashcan (**screen space**) → UI text → context bar
+  → live layer thumbnails (every 15 frames).
+
+### Canvas view (Photoshop‑style pan & zoom)
+- A global `view = {x, y, scale}` maps world (drawing) coordinates to screen:
+  `screen = world * scale + offset`. World content is drawn inside
+  `push(); applyViewTransform(); … pop()`; the background fill and the trashcan
+  stay in screen space. **Nothing about the shapes changes — only the view.**
+- **Middle mouse button drags** to pan (`isPanning`, `mouseDragged` adds
+  `mouseX-pmouseX`). **Scroll wheel zooms** toward the cursor (`zoomViewAt` keeps
+  the world point under the pointer fixed), clamped to `[VIEW_MIN_SCALE,
+  VIEW_MAX_SCALE]`. **`0`** resets the view to 1:1.
+- **Scroll only resizes a circle when a circle is selected** (Select tool); with
+  nothing/anything else selected scroll zooms. Every tool/interaction reads the
+  cursor in world space via `wmx()`/`wmy()` (= `(mouseX-view.x)/view.scale`).
+- **All‑circle diameter** (`#all-diameter-slider`, Background & grid panel) sets
+  the radius of every circle on the board at once.
 
 ### Depth, layering, transparency
 - **Layers** are GLOBAL (shared across boards), z‑ordered by their index in
@@ -71,19 +89,50 @@ Two paths:
   `rope.draw(window, layer.opacity)`, then resets `blendMode(BLEND)`. Helpers:
   `makeLayer`, `addLayer`, `deleteLayer` (orphan ropes **and pegs** fall back to
   the nearest layer), `moveLayer`, `getLayer`, `ensureLayers`, `blendConst`.
-- **Blend default = MULTIPLY** (new layers): on a light background this gives
-  true subtractive / overprint mixing (blue+yellow→green, yellow+red→orange,
-  many overlaps→dark brown), matching the colour reference. **SCREEN** (additive)
-  is offered for the dark depth‑grid look; **NORMAL** is straight alpha‑over.
-- **Transparency**: shapes render in their **true colour** in every mode (the old
-  `pole_adjust` grey‑dim was removed). Alpha is `opacity × layerAlpha` in **0–1**
-  units (the old `alpha * 255` clamped to opaque under the HSB
-  `colorMode(...,1.0)`, hiding all transparency).
+- **Adaptive blend default** (`autoBlendForBg`): new layers default to
+  **MULTIPLY on a light canvas** (true subtractive overprint: blue+yellow→green,
+  yellow+red→orange) and **SCREEN on a dark canvas** (so light shapes stay
+  visible — *white‑on‑black multiply would crush to black and vanish*). Each
+  layer carries an `autoBlend` flag; while true the blend tracks the background
+  brightness (`refreshAutoBlends`, called from `setBackgroundColor`). Picking a
+  blend by hand clears the flag. **NORMAL** is straight alpha‑over.
+- **Negative = TRUE transparent cut‑out**: an inverted shape `erase()`s
+  (destination‑out) instead of painting an opaque background patch, so the hole
+  shows through to **whatever is behind it** (lower layers, then the background).
+  In the vivid compositor the erase happens inside the layer's own buffer, so the
+  hole reveals the layers beneath. The `#canvas` element's CSS background tracks
+  `bgMain` (`syncCanvasBg`) so holes read as the background colour, and exports
+  carry genuine transparency. `Rope.traceBody(g)` issues the closed‑shape
+  geometry with no styling so the fill, erase and selection‑dash passes share it.
+- **Transparency**: shapes render in their **true colour**; alpha is
+  `opacity × layerAlpha` in **0–1** units.
 - **Filled vs wireframe**: in fill mode a shape is a clean solid (translucent)
-  blob with **no outline** — only the fill is drawn (`noStroke`), so the stroke
-  can't double the alpha along the rim and show as a visible line. The thin
-  dashed stroke is reserved purely for the selection indicator. Wireframe mode
-  still strokes the outline at the (now much larger, max 300) line width.
+  blob with **no outline**; the dashed stroke is reserved purely for the
+  selection indicator (drawn as a separate overlay pass in vivid mode). Wireframe
+  mode strokes the outline at the (max 300) line width.
+
+### Vivid linear‑light blending (`paintVivid`)
+Canvas/SVG `multiply` composites in gamma‑encoded sRGB, which **darkens and
+muddies** overlaps (red over blue → near‑black). The vivid compositor
+(`blendSettings.vivid`, default **on**) instead blends the layer stack in
+**linear light**: it renders each visible layer flat into a reusable buffer
+(`vivInk`), decodes its pixels to linear RGB (`SRGB2LIN` LUT), applies the
+layer's blend there with the W3C blend formula, accumulates straight‑alpha
+linear values, then re‑encodes to sRGB (`lin2srgb255`) and blits over the target
+with source‑over. It runs **only over the content's screen‑space bounding box**
+(`screenContentRect`) so it stays affordable live. Three controls (Colour
+blending panel):
+- **ink strength** (`inkStrength`, ~0.85) — treats multiply/screen fills as
+  translucent printing ink so heavy overlaps stay luminous instead of crushing.
+- **shadow lift** (`shadowFloor`) — a floor on the composited result so the
+  darkest overlaps can't collapse to pure black.
+- **process‑ink palette** (`INK_PALETTE`) — cyan‑leaning blue, magenta‑leaning
+  pink and a clean yellow whose overlaps make bright green / orange / violet
+  (pure RGB primaries multiply to mud; process inks don't). Click a swatch to set
+  the current ink / recolour the selected line.
+The same compositor renders the **PNG export**, so exports preserve the exact
+vivid colours. Negatives erase to transparency inside each layer's buffer.
+Toggle vivid off to fall back to the legacy per‑layer sRGB `drawRopesOnly` path.
 - **Depth grids** (`buildDepthGrid`): rebuilds into **one** layer behind the
   front (capped `DEPTH_MAX_STEPS = 12`), stacking that many darker/offset/rotated
   **frozen** copies of the live shapes, deepest first, each lerped toward
@@ -105,9 +154,11 @@ Two paths:
 - **Background & grid**: `setBackgroundColor` updates `currentColors.bgMain` and
   `updateGuideColor` (contrast‑aware `currentColors.guide` for the snap grid and
   pole guides). 
-- **Persistence**: project files are **version 2** — `layers` (incl. `isDepth`),
-  `activeLayerId`, per‑rope `opacity`/`layerId`/`frozen`, per‑peg
-  `layerId`/`generated`, plus `bgColor` and `gridSpacing`. `loadProject`
+- **Persistence**: project files are **version 2** — `layers` (incl. `isDepth`,
+  `userNamed`, `autoBlend`, per‑layer `color`), `activeLayerId`, per‑rope
+  `opacity`/`layerId`/`frozen`, per‑peg `layerId`/`generated`, plus `bgColor` and
+  `gridSpacing`. (Older files load with `autoBlend=false` so their saved blend is
+  kept.) `loadProject`
   synthesises a single layer for older (v1) files. `deepCopyRope`/`deepCopyPole`
   and `areStatesEqual` carry the new fields so undo/redo and duplicate preserve
   them.
@@ -169,10 +220,17 @@ peg **centres land exactly on grid intersections**.
   reachable, opens upward). Add/duplicate/remove boards, play, morph time, loop.
   The morph engine pairs shapes between boards by centroid/kind and interpolates
   resampled outlines.
-- **Export** (top‑right button → panel): **SVG** (static; forces a clean
-  full‑colour render), **animated GIF** (via p5 `saveGif`), **video** (.webm via
-  `MediaRecorder`). The leftover p5 "Downloading your GIF" notice is swept from
-  the DOM after export.
+- **Export** (top‑right button → panel): **PNG** (static raster), **SVG**
+  (static vector), **animated GIF** (via p5 `saveGif`), **video** (.webm via
+  `MediaRecorder`). The leftover p5 "Downloading your GIF" notice is swept after
+  export.
+  - **Auto‑sized to content** (`exportBox`/`contentBounds`): the static exports
+    are cropped to the bounding box of the visible shapes plus an
+    `EXPORT_MARGIN`, and `contentBounds` already pads by each rope's half stroke
+    width so thick strokes are never clipped.
+  - **Colour‑accurate**: `paintExport` redraws layer‑by‑layer honouring blend /
+    opacity / visibility; **PNG additionally uses the vivid `paintVivid`
+    compositor** so the multiply/overprint colours are reproduced exactly.
 - **Project save/load** — `serializeProject`/`loadProject` write/read a `.json`
   with all boards (circles incl. assignment, ropes incl. uid/points/colour/
   inverted) plus settings.
@@ -201,10 +259,27 @@ most; **Depth grid**, **Background & grid**, **Style**, **Reference image**,
 sections (Animation now uses the same dropdown pattern as the rest, no longer a
 pinned bottom bar). The contextual top bar still shows selection‑specific fields.
 The **Layers** panel (`rebuildLayerPanel`) renders one row per layer (front at
-the top): a head line (visibility, name — click = make active, double‑click =
-rename, reorder ▲▼, delete) plus an opacity row and a **blend** row, so the
-Normal/Multiply/Screen control lives cleanly inside the layer block.
-`syncShapeControls`/`populateShapeLayerSelect` mirror the selected shape.
+the top): a head line (visibility eye, name, a **colour swatch**, reorder ▲▼,
+delete) plus an opacity row and a **blend** row.
+- **Sequential numbering** (`layerDisplayName`): until a layer is renamed by hand
+  (`userNamed`) it shows `Layer <n>` where *n* counts the non‑depth layers from
+  back (1) to front — so deleting/re‑adding layers never leaves gaps like
+  "Layer 221". The generated depth layer always shows "Depth".
+- **Per‑layer colour** (`recolorLayer`): the head swatch recolours **every** line
+  on that layer at once; to recolour one line, click it and use the Shape colour.
+- **Per‑layer editing scope** (`ropeIsEditable` = on the active layer & not
+  frozen): selecting/dragging/reshaping lines and the circle‑tool hit‑tests are
+  all restricted to the active layer, so editing one layer never disturbs others.
+- **New‑layer inheritance** (`addLayer`): a new layer starts as an independent
+  **copy of the previously active layer's pegs** (circles + edits); the copies
+  are plain circles (`generated=false`), so the two layers are fully independent
+  afterward (deleting a peg on one never touches the other).
+- **Bottom thumbnail strip** (`renderLayerThumbs` builds the DOM,
+  `refreshThumbImages` repaints the tile canvases every 15 frames via
+  `paintLayerThumb`/`thumbFrame`): a live miniature per layer (front at the left);
+  click a tile to make it active, eye toggles visibility.
+`syncShapeControls`/`populateShapeLayerSelect` mirror the selected shape (depth
+layers are excluded as assignment targets).
 
 ### Sliders + direct numeric entry
 Every numeric control is a range slider **paired with a number input** (`.num`,
@@ -214,7 +289,21 @@ clamps to the slider range, sets the slider and fires its `input`/`change`
 handlers, so all existing slider logic is reused. The per‑layer opacity row is
 bound inline in `rebuildLayerPanel`.
 
-## Known‑working (verified, headless browser)
+## Known‑working (verified, headless browser — this session)
+Transparent negative cut‑out (erases to alpha 0; reveals the layer behind it);
+white‑on‑black auto‑blend (dark bg flips auto layers to SCREEN + syncs canvas
+CSS bg, light bg back to MULTIPLY); sequential layer numbering (Layer 1/2/3, no
+gaps); pan/zoom math (zoom‑to‑cursor keeps the world point fixed); scroll resizes
+a circle only when one is selected, else zooms; new‑layer peg inheritance (copies
+the active layer's pegs, then independent — deleting one doesn't affect the
+other); bottom layer thumbnails render per layer; per‑layer colour swatch +
+visibility; PNG/SVG export auto‑sized to content (200‑Ø circle → 256×253) and
+colour‑accurate; **vivid linear‑light blending** (process blue+yellow overlap →
+luminous green, brighter than the sRGB path; red+blue → luminous violet, *not*
+muddy black; ink‑strength + shadow‑lift + process palette all live); depth‑grid
+build/clear with the new layer model.
+
+## Known‑working (earlier, verified)
 Per‑layer pegs (fill on layer 1 = 9 pegs, add layer + fill = 4 more, delete on
 the active layer leaves the other layer's pegs intact); uniform peg spacing
 (50px slider → 50px gaps) with live re‑lay on spacing/rows/cols change; filled

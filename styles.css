@@ -310,6 +310,27 @@ details.collapsible[open] > summary .caret {
   gap: 2px;
 }
 
+/* ---------------- Process-ink palette ---------------- */
+.ink-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ink-swatch {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ink-swatch:hover {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 /* ---------------- Bottom layer thumbnails (Photoshop/Illustrator-style) ---- */
 .layer-thumbs {
   position: absolute;

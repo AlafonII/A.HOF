@@ -454,15 +454,44 @@ function draw() {
   handleBackground();
   pop();
 
-  // The shape stack, then overlays + in-progress sketch line, all in world space.
+  // The shape stack. Vivid mode composites it in linear light (over the
+  // background just drawn); otherwise the legacy sRGB blend path draws it under
+  // the view transform.
+  const sr = screenContentRect();
+  if (blendSettings.vivid && sr) {
+    paintVivid(window, {
+      w: width,
+      h: height,
+      thickness: ropeThickness,
+      applyTransform: applyViewTransform,
+      region: sr,
+    });
+  } else {
+    push();
+    applyViewTransform();
+    drawRopesOnly(ropeThickness);
+    pop();
+  }
+
+  // Overlays + in-progress sketch line, in world space, on top of the shapes.
   push();
   applyViewTransform();
-  drawRopesOnly(ropeThickness);
   drawPoles();
   drawAssignments();
   drawAlignGuides();
   drawCreatePoleCrosshair();
   drawSketchLine();
+  // In vivid mode the shapes are composited flat (selection dash suppressed), so
+  // draw the selected line's dashed indicator here instead.
+  if (blendSettings.vivid && selectedRope && selectedRope.joints.length > 2) {
+    setLineDash([4, 4]);
+    stroke(...currentColors.guide, 0.9);
+    strokeWeight(1);
+    noFill();
+    selectedRope.traceBody(window);
+    setLineDash([]);
+    noStroke();
+  }
   drawSelectionBox();
   pop();
   // The trashcan is a fixed screen-space drop target (bottom-left corner).
@@ -2604,7 +2633,19 @@ function exportPNG() {
   const g = createGraphics(box.w, box.h);
   g.colorMode(HSB, 360, 100, 100, 1.0);
   g.background(...currentColors.bgMain);
-  paintExport(g, box.offX, box.offY);
+  if (blendSettings.vivid) {
+    // Composite the vivid linear-light blend over the background so the export
+    // matches the exact colours on screen.
+    paintVivid(g, {
+      w: box.w,
+      h: box.h,
+      thickness: null,
+      applyTransform: (gg) => gg.translate(box.offX, box.offY),
+      region: { x: 0, y: 0, w: box.w, h: box.h },
+    });
+  } else {
+    paintExport(g, box.offX, box.offY);
+  }
   save(g, "ahof_" + Date.now() + ".png");
   setTimeout(() => g.remove && g.remove(), 0);
 }
@@ -2619,6 +2660,189 @@ function exportAsSVG() {
   paintExport(svgGfx, box.offX, box.offY);
   save(svgGfx, "ahof_" + Date.now() + ".svg");
 }
+
+// --- Vivid linear-light compositor (gamma-correct screenprint/Riso overprint) -
+// The canvas/SVG `multiply` blend composites in gamma-encoded sRGB, which darkens
+// and muddies overlaps (red over blue -> near-black). This compositor blends the
+// LAYER stack in linear-light: it decodes each layer's pixels to linear RGB,
+// applies the layer's blend there, then re-encodes to sRGB. Overlaps of two inks
+// produce a clean, luminous third colour instead of mud. It runs only over the
+// content's bounding box, so it stays affordable in the live editor.
+const blendSettings = {
+  vivid: true, // linear-light compositing is the default
+  inkStrength: 0.85, // treat fills as ~85% translucent ink so overlaps stay bright
+  shadowFloor: 0.05, // lift on the darkest overlaps so heavy stacks don't crush
+};
+
+// sRGB(0..255) -> linear(0..1) lookup, and linear(0..1) -> sRGB(0..255).
+const SRGB2LIN = (() => {
+  const t = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const c = i / 255;
+    t[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+  return t;
+})();
+function lin2srgb255(c) {
+  if (c <= 0) return 0;
+  if (c >= 1) return 255;
+  const v = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return v * 255;
+}
+function blendChannel(mode, b, s) {
+  if (mode === "multiply") return b * s;
+  if (mode === "screen") return b + s - b * s;
+  return s; // normal
+}
+
+// Reusable buffers for the compositor.
+let vivInk = null; // single-layer render target
+let vivOut = null; // plain canvas used to blit the composited result
+let vivAccR = null, vivAccG = null, vivAccB = null, vivAccA = null; // linear accum
+let vivW = 0, vivH = 0;
+function ensureVivid(w, h) {
+  if (vivW === w && vivH === h && vivInk) return;
+  vivInk = createGraphics(w, h);
+  vivInk.colorMode(HSB, 360, 100, 100, 1.0);
+  vivOut = document.createElement("canvas");
+  vivOut.width = w;
+  vivOut.height = h;
+  vivAccR = new Float32Array(w * h);
+  vivAccG = new Float32Array(w * h);
+  vivAccB = new Float32Array(w * h);
+  vivAccA = new Float32Array(w * h);
+  vivW = w;
+  vivH = h;
+}
+
+// Composites the layer stack into `target` (the main canvas window, or an export
+// graphics buffer) using linear-light blending, then draws it over whatever is
+// already on the target (background, grid, reference image) with source-over so
+// negative cut-outs stay transparent. `opts.applyTransform(g)` positions the
+// world content into the target; `opts.region` (target px) bounds the work.
+function paintVivid(target, opts) {
+  const w = opts.w, h = opts.h;
+  ensureVivid(w, h);
+  let rx = Math.max(0, Math.floor(opts.region.x));
+  let ry = Math.max(0, Math.floor(opts.region.y));
+  let rw = Math.min(w - rx, Math.ceil(opts.region.x + opts.region.w) - rx);
+  let rh = Math.min(h - ry, Math.ceil(opts.region.y + opts.region.h) - ry);
+  if (rw <= 0 || rh <= 0) return;
+
+  // Reset the accumulator region to fully transparent.
+  for (let yy = 0; yy < rh; yy++) {
+    let row = (ry + yy) * w + rx;
+    for (let xx = 0; xx < rw; xx++) {
+      const p = row + xx;
+      vivAccR[p] = 0; vivAccG[p] = 0; vivAccB[p] = 0; vivAccA[p] = 0;
+    }
+  }
+
+  const prevMode = interactionState.currentMode;
+  interactionState.currentMode = "rope";
+  const is = blendSettings.inkStrength;
+
+  for (const layer of layers) {
+    if (!layer.visible) continue;
+    const inLayer = ropes.filter((r) => r.layerId === layer.id);
+    if (inLayer.length === 0) continue;
+
+    // Render this one layer flat (within-layer = alpha-over; negatives erase).
+    vivInk.clear();
+    vivInk.push();
+    opts.applyTransform(vivInk);
+    for (const rope of inLayer) {
+      const wasSel = rope.selected;
+      rope.selected = false;
+      if (!rope.frozen && opts.thickness != null) rope.strokeW = opts.thickness;
+      rope.draw(vivInk, layer.opacity);
+      rope.selected = wasSel;
+    }
+    vivInk.pop();
+
+    const img = vivInk.drawingContext.getImageData(rx, ry, rw, rh);
+    const d = img.data;
+    const mode = layer.blend;
+    // Treat multiply/screen layers as translucent ink so overlaps stay luminous.
+    const damp = mode === "multiply" || mode === "screen" ? is : 1;
+
+    for (let yy = 0; yy < rh; yy++) {
+      for (let xx = 0; xx < rw; xx++) {
+        const di = (yy * rw + xx) * 4;
+        let aS = d[di + 3] / 255;
+        if (aS === 0) continue;
+        aS *= damp;
+        const sR = SRGB2LIN[d[di]], sG = SRGB2LIN[d[di + 1]], sB = SRGB2LIN[d[di + 2]];
+        const p = (ry + yy) * w + (rx + xx);
+        const ab = vivAccA[p];
+        const bR = vivAccR[p], bG = vivAccG[p], bB = vivAccB[p];
+        // W3C blend formula, evaluated in linear light.
+        const BR = blendChannel(mode, bR, sR);
+        const BG = blendChannel(mode, bG, sG);
+        const BB = blendChannel(mode, bB, sB);
+        const ao = aS + ab - aS * ab;
+        const CoR = aS * (1 - ab) * sR + aS * ab * BR + ab * (1 - aS) * bR;
+        const CoG = aS * (1 - ab) * sG + aS * ab * BG + ab * (1 - aS) * bG;
+        const CoB = aS * (1 - ab) * sB + aS * ab * BB + ab * (1 - aS) * bB;
+        vivAccA[p] = ao;
+        if (ao > 0) {
+          vivAccR[p] = CoR / ao;
+          vivAccG[p] = CoG / ao;
+          vivAccB[p] = CoB / ao;
+        }
+      }
+    }
+  }
+  interactionState.currentMode = prevMode;
+
+  // Encode the linear accumulator back to sRGB, applying the luminosity floor so
+  // heavy overlaps can't crush to pure black, then blit over the target.
+  const out = vivInk.drawingContext.createImageData(rw, rh);
+  const od = out.data;
+  const floor = blendSettings.shadowFloor;
+  for (let yy = 0; yy < rh; yy++) {
+    for (let xx = 0; xx < rw; xx++) {
+      const p = (ry + yy) * w + (rx + xx);
+      const oi = (yy * rw + xx) * 4;
+      const aa = vivAccA[p];
+      let R = vivAccR[p], G = vivAccG[p], B = vivAccB[p];
+      if (floor > 0 && aa > 0) {
+        R = floor + (1 - floor) * R;
+        G = floor + (1 - floor) * G;
+        B = floor + (1 - floor) * B;
+      }
+      od[oi] = lin2srgb255(R);
+      od[oi + 1] = lin2srgb255(G);
+      od[oi + 2] = lin2srgb255(B);
+      od[oi + 3] = aa * 255;
+    }
+  }
+  const octx = vivOut.getContext("2d");
+  octx.clearRect(0, 0, rw, rh);
+  octx.putImageData(out, 0, 0);
+  // drawImage composites with the target's CURRENT transform; callers invoke
+  // paintVivid with the identity transform so (rx,ry) lands in target pixels.
+  (target || window).drawingContext.drawImage(
+    vivOut, 0, 0, rw, rh, rx, ry, rw, rh
+  );
+}
+
+// Screen-space bounding rect of the drawn content under the current view, padded
+// a little. Returns null when there's nothing to composite.
+function screenContentRect() {
+  const b = contentBounds({ visibleOnly: true });
+  if (b.empty) return null;
+  const xs = [b.minX, b.maxX].map((x) => x * view.scale + view.x);
+  const ys = [b.minY, b.maxY].map((y) => y * view.scale + view.y);
+  const pad = 2;
+  return {
+    x: Math.min(...xs) - pad,
+    y: Math.min(...ys) - pad,
+    w: Math.abs(xs[1] - xs[0]) + pad * 2,
+    h: Math.abs(ys[1] - ys[0]) + pad * 2,
+  };
+}
+
 
 // --- Animation export (video / GIF) ---
 
@@ -3015,8 +3239,74 @@ function initLayersDepthAndCanvas() {
   addClickHandler("ui-depth-build", () => buildDepthGrid(false));
   addClickHandler("ui-depth-clear", clearDepthGrid);
 
+  initBlendControls();
+
   rebuildLayerPanel();
   linkSliderNumbers();
+}
+
+// Process / printing-ink palette: cyan-leaning blue, magenta-leaning pink and a
+// clean yellow whose overlaps make bright green / orange / violet, plus those
+// secondaries. Built to stay luminous under multiply (unlike pure RGB primaries,
+// which multiply to mud). Clicking a swatch sets the current ink (and recolours
+// the selected line, if any).
+const INK_PALETTE = [
+  "#1ba3e0", // process cyan-blue
+  "#e0218a", // process magenta-pink
+  "#f6d500", // process yellow
+  "#16a34a", // green (cyan×yellow)
+  "#f97316", // orange (magenta×yellow)
+  "#7c3aed", // violet (cyan×magenta)
+];
+
+function initBlendControls() {
+  const vivid = document.getElementById("vivid-toggle");
+  if (vivid) {
+    vivid.checked = blendSettings.vivid;
+    vivid.addEventListener("change", () => {
+      blendSettings.vivid = vivid.checked;
+    });
+  }
+  const ink = document.getElementById("ink-strength-slider");
+  if (ink) {
+    ink.value = Math.round(blendSettings.inkStrength * 100);
+    const out = document.querySelector(".ink-strength-output");
+    if (out) out.textContent = ink.value;
+    ink.addEventListener("input", () => {
+      blendSettings.inkStrength = parseFloat(ink.value) / 100;
+      if (out) out.textContent = ink.value;
+    });
+  }
+  const floor = document.getElementById("shadow-floor-slider");
+  if (floor) {
+    floor.value = Math.round(blendSettings.shadowFloor * 100);
+    const out = document.querySelector(".shadow-floor-output");
+    if (out) out.textContent = floor.value;
+    floor.addEventListener("input", () => {
+      blendSettings.shadowFloor = parseFloat(floor.value) / 100;
+      if (out) out.textContent = floor.value;
+    });
+  }
+  const pal = document.getElementById("ink-palette");
+  if (pal) {
+    pal.innerHTML = "";
+    for (const hex of INK_PALETTE) {
+      const sw = document.createElement("button");
+      sw.type = "button";
+      sw.className = "ink-swatch";
+      sw.style.background = hex;
+      sw.title = "Use " + hex;
+      sw.addEventListener("click", () => {
+        activeColor = hexToHsb(hex);
+        if (uiElements.colorPicker) uiElements.colorPicker.value = hex;
+        if (selectedRope) {
+          selectedRope.color = [...activeColor];
+          saveState();
+        }
+      });
+      pal.appendChild(sw);
+    }
+  }
 }
 
 

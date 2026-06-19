@@ -195,6 +195,36 @@
           </div>
         </details>
 
+        <!-- Colour blending: vivid linear-light overprint (screenprint/Riso) -->
+        <details class="panel collapsible" open>
+          <summary class="panel-head">
+            <span class="panel-label">Colour blending</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <label class="toggle-row">
+              <span>vivid blend (linear light)</span>
+              <input type="checkbox" id="vivid-toggle" checked />
+            </label>
+            <div class="slider-row">
+              <output class="slider-output"><p>ink strength:</p></output>
+              <input type="range" min="20" max="100" step="1" value="85"
+                id="ink-strength-slider" class="slider" />
+              <input type="number" class="num ink-strength-output"
+                data-slider="ink-strength-slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output"><p>shadow lift:</p></output>
+              <input type="range" min="0" max="40" step="1" value="5"
+                id="shadow-floor-slider" class="slider" />
+              <input type="number" class="num shadow-floor-output"
+                data-slider="shadow-floor-slider" />
+            </div>
+            <p class="panel-note">Process inks — overlaps stay bright (click to use):</p>
+            <div id="ink-palette" class="ink-palette"></div>
+          </div>
+        </details>
+
         <!-- Background reference image (to trace over; never exported) -->
         <details class="panel collapsible">
           <summary class="panel-head">
@@ -401,6 +431,10 @@
         </div>
 
         <div id="canvas"></div>
+
+        <!-- Layers preview strip: a small thumbnail per layer along the bottom
+             (front layer at the left). Click to make active; eye to hide. -->
+        <div id="layer-thumbs" class="layer-thumbs"></div>
       </div>
     </main>
   </body>
