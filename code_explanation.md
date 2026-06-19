@@ -124,10 +124,11 @@ panel):
   translucent printing ink so heavy overlaps stay luminous instead of crushing.
 - **shadow lift** (`shadowFloor`) — a floor on the composited result so the
   darkest overlaps can't collapse to pure black.
-- **process‑ink palette** (`INK_PALETTE`) — cyan‑leaning blue, magenta‑leaning
-  pink and a clean yellow whose overlaps make bright green / orange / violet
-  (pure RGB primaries multiply to mud; process inks don't). Click a swatch to set
-  the current ink / recolour the selected line.
+- **process‑ink palette** (`INK_PALETTE`) — an 18‑swatch set of luminous
+  printing‑ink colours (cyan‑leaning blue, magenta‑leaning pink, clean yellow,
+  plus teal / coral / lime / indigo / amber / mint etc.) whose overlaps make
+  bright greens / oranges / violets (pure RGB primaries multiply to mud; process
+  inks don't). Click a swatch to set the current ink / recolour the selected line.
 The compositor renders the **PNG export** (its buffers are forced to
 `pixelDensity(1)` so the per‑pixel read/write is deterministic and 1:1); the live
 canvas stays on the native sharp blend. Toggle vivid off to export with the plain
@@ -260,9 +261,10 @@ CSS grid: canvas on the **left** (main area), a control panel on the **right**
 (ordered via `order`, so the DOM is unchanged). The panel scrolls internally.
 
 ### UI simplification (progressive disclosure)
-The panel no longer exposes everything at once. **Shape** (colour, opacity,
-layer, negative, boost) and **Layers** stay open as the controls you reach for
-most; **Depth grid**, **Background & grid**, **Style**, **Reference image**,
+The panel no longer exposes everything at once. **Shape** (colour, opacity, the
+negative toggle + button) and **Layers** stay open as the controls you reach for
+most; the active draw layer is chosen by clicking a layer (no separate dropdown),
+`boost` lives on the `b` key, and **Depth grid**, **Background & grid**, **Style**, **Reference image**,
 **Animation** and **Project** are collapsible `<details class="collapsible">`
 sections (Animation now uses the same dropdown pattern as the rest, no longer a
 pinned bottom bar). The contextual top bar still shows selection‑specific fields.
@@ -273,8 +275,11 @@ delete) plus an opacity row and a **blend** row.
   (`userNamed`) it shows `Layer <n>` where *n* counts the non‑depth layers from
   back (1) to front — so deleting/re‑adding layers never leaves gaps like
   "Layer 221". The generated depth layer always shows "Depth".
-- **Per‑layer colour** (`recolorLayer`): the head swatch recolours **every** line
-  on that layer at once; to recolour one line, click it and use the Shape colour.
+- **Per‑layer colour** (`recolorLayer` / `layerColor`): the head swatch
+  **represents the layer's actual colour** — its explicitly‑set colour, else the
+  colour of a shape on it, else the active ink (no longer a shared default) —
+  and recolours **every** line on that layer at once when changed; to recolour
+  one line, click it and use the Shape colour.
 - **Per‑layer editing scope** (`ropeIsEditable` = on the active layer & not
   frozen): selecting/dragging/reshaping lines and the circle‑tool hit‑tests are
   all restricted to the active layer, so editing one layer never disturbs others.

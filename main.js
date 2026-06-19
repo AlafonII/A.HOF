@@ -1444,6 +1444,9 @@ function initializeUI() {
         saveState();
       }
     });
+    // Once the pick settles, refresh the Layers panel so each layer's swatch
+    // reflects its shapes' colour.
+    uiElements.colorPicker.addEventListener("change", () => rebuildLayerPanel());
   }
 
   // Animation speed slider drives the per-transition duration.
@@ -1507,7 +1510,6 @@ function initializeUI() {
   // Shape controls
   addClickHandler("ui-play", toggleAnimation);
   addClickHandler("ui-subtract", toggleSubtractSelected);
-  addClickHandler("ui-boost", boostSelected);
 
   initBackgroundControls();
   initLayersDepthAndCanvas();
@@ -2330,6 +2332,8 @@ function mouseReleased() {
         selectedRope = newRope;
         newRope.selected = true;
         saveStateIfCalm();
+        // Reflect the new shape's colour in its layer's panel swatch.
+        rebuildLayerPanel();
       }
     }
     interactionState.isDrawingRope = false;
@@ -2965,7 +2969,6 @@ function initTooltips() {
     "color-picker": "Colour for the selected shape (or new shapes)",
     "draw-negative-toggle": "Draw new shapes as cut-outs (negative space)",
     "ui-subtract": "Flip the selected line between solid and cut-out  (n)",
-    "ui-boost": "Tighten the selected line around its circles  (b)",
     "threshold-slider": "Tension — how tightly lines shrink-wrap the circles",
     "stroke-slider": "Line width of the shapes",
     "grid-toggle": "Show the reference grid and snap to it  (g)",
@@ -3230,6 +3233,20 @@ const INK_PALETTE = [
   "#16a34a", // green (cyan×yellow)
   "#f97316", // orange (magenta×yellow)
   "#7c3aed", // violet (cyan×magenta)
+  // Extended set — same luminous printing-ink style (Riso/screenprint), not pure
+  // RGB primaries, so overlaps stay clean.
+  "#00b3a4", // teal
+  "#ff5a5f", // coral red
+  "#8bc34a", // lime
+  "#ff8ac4", // soft pink
+  "#3b5bdb", // indigo blue
+  "#a259ff", // purple
+  "#ffb703", // amber / gold
+  "#06d6a0", // mint
+  "#0096c7", // sky blue
+  "#d62828", // poppy red
+  "#5bc0eb", // light cyan
+  "#c77dff", // lilac
 ];
 
 function initBlendControls() {
@@ -3362,6 +3379,18 @@ function recolorLayer(layerId, hsb) {
     }
   }
   return changed;
+}
+
+// The colour that represents a layer in its panel swatch: the layer's
+// explicitly-set colour, otherwise the colour of a shape that lives on it,
+// otherwise the active ink. This makes each layer's swatch show that layer's
+// actual colour instead of a shared default.
+function layerColor(l) {
+  if (l.color) return l.color;
+  for (const r of ropes) {
+    if (r.layerId === l.id && !r.frozen && r.color) return r.color;
+  }
+  return activeColor || currentColors.textMain;
 }
 
 // Axis-aligned bounding box of the drawn content (rope outlines), expanded by
@@ -3571,7 +3600,7 @@ function rebuildLayerPanel() {
       swatch.type = "color";
       swatch.className = "layer-color";
       swatch.title = "Recolour every line on this layer";
-      swatch.value = hsbToHex(l.color || activeColor || currentColors.textMain);
+      swatch.value = hsbToHex(layerColor(l));
       swatch.addEventListener("input", () => {
         const hsb = hexToHsb(swatch.value);
         l.color = hsb;
