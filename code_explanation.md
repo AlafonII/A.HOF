@@ -206,6 +206,15 @@ hint text; otherwise the active tool's hint.
 `snapToGrid` is the unconditional snap used by **fill peg grid**, so generated
 peg **centres land exactly on grid intersections**.
 
+**Always-fits sizing**: the peg block can never run off-screen. `fitPegSpacing()`
+computes the largest gap whose rows×cols block (including the outer pegs' radii)
+fits inside the canvas with a side buffer, and `initializePoles` caps the spacing
+to it on every (re)lay — so adding rows/columns scales the gap *and* the peg
+radius (`= 0.375 × spacing`) down proportionally, keeping the whole board on
+screen with consistent margins. "fill peg grid" (`fitPegSpacingToCanvas`) sizes a
+fresh board to fill the canvas; the spacing slider can tighten it further (and is
+re-synced when the cap kicks in).
+
 ---
 
 ## Other features

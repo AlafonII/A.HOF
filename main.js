@@ -1790,29 +1790,41 @@ function resetGrid() {
   saveState();
 }
 
-// Picks a peg spacing that fits the rows×cols block comfortably inside the canvas
-// (matching the original canvas-filling pegboard) and syncs the spacing slider so
-// it reflects the chosen gap and can still be adjusted afterwards.
-function fitPegSpacingToCanvas() {
+// Largest peg spacing whose rows×cols block still fits inside the canvas with a
+// buffer on every side. The pegs' radius scales with this gap, so the whole board
+// (and its circles) shrink proportionally as you add rows/columns and never run
+// off-screen or touch the edges.
+function fitPegSpacing() {
   const pad = 0.075; // base margin fraction the original grid used
-  const fill = 0.82; // leave a bit more breathing room (slightly smaller board)
-  const availW = width * (1 - 2 * pad) * fill;
-  const availH = height * (1 - 2 * pad) * fill;
-  const cols = gridSettings.cols;
-  const rows = gridSettings.rows;
-  const sx = cols > 1 ? availW / (cols - 1) : availW;
-  const sy = rows > 1 ? availH / (rows - 1) : availH;
-  setGridSpacing(Math.min(sx, sy));
+  const fill = 0.92; // extra breathing room so the board doesn't touch the sides
+  const usableW = width * (1 - 2 * pad) * fill;
+  const usableH = height * (1 - 2 * pad) * fill;
+  // The board's full extent includes the outer pegs' radii (radius = 0.375 ×
+  // spacing, so the two outer pegs add 0.75 × spacing). Folding that into the
+  // denominator keeps the side buffer consistent whether there are few big pegs
+  // or many small ones.
+  const RADIUS_K = 0.75;
+  const sx = usableW / (gridSettings.cols - 1 + RADIUS_K);
+  const sy = usableH / (gridSettings.rows - 1 + RADIUS_K);
+  return Math.min(sx, sy);
+}
+
+// Mirror the current peg spacing into the spacing slider + its number input.
+function syncGridSpacingSlider() {
   const slider = document.getElementById("grid-spacing-slider");
-  if (slider) {
-    slider.value = gridSettings.cellSize;
-    const out = document.querySelector(".grid-spacing-output");
-    if (out) out.textContent = gridSettings.cellSize;
-    const num = document.querySelector(
-      'input[data-slider="grid-spacing-slider"]'
-    );
-    if (num) num.value = gridSettings.cellSize;
-  }
+  if (!slider) return;
+  slider.value = gridSettings.cellSize;
+  const out = document.querySelector(".grid-spacing-output");
+  if (out) out.textContent = gridSettings.cellSize;
+  const num = document.querySelector('input[data-slider="grid-spacing-slider"]');
+  if (num) num.value = gridSettings.cellSize;
+}
+
+// Size the peg spacing to fill the canvas for the current rows/cols and sync the
+// slider (used by "fill peg grid" so a fresh board fills the canvas nicely).
+function fitPegSpacingToCanvas() {
+  setGridSpacing(fitPegSpacing());
+  syncGridSpacingSlider();
 }
 
 // Remove every peg/circle on the current board (keeps the drawn lines).
@@ -1851,6 +1863,14 @@ function initializePoles() {
   // generated peg grid, so changing spacing/rows/cols updates it live without
   // wiping hand-placed circles.
   poles = poles.filter((p) => !(p.generated && poleOnActiveLayer(p)));
+  // Cap the spacing so the whole rows×cols block always fits on screen with a
+  // side buffer — when there are many rows/columns the gap (and the pegs) scale
+  // down proportionally instead of running off the canvas.
+  const fit = fitPegSpacing();
+  if (gridSettings.cellSize > fit) {
+    setGridSpacing(fit);
+    syncGridSpacingSlider();
+  }
   const spacing = gridSettings.cellSize;
   const rows = gridSettings.rows;
   const cols = gridSettings.cols;
