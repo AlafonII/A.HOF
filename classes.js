@@ -126,8 +126,9 @@ class Rope {
         interactionState.draggedJoint
       ) {
         // Move the grabbed edge of the band rigidly with the cursor so it can be
-        // draped over another peg and catch on it.
-        joint.pos.set(mouseX + pin.ox, mouseY + pin.oy);
+        // draped over another peg and catch on it. Cursor is mapped to world
+        // (drawing) space so dragging stays accurate under pan/zoom.
+        joint.pos.set(wmx() + pin.ox, wmy() + pin.oy);
         joint.vel.set(0, 0);
       } else {
         joint.update();
@@ -271,52 +272,74 @@ class Rope {
       // along the rim and show as a darker outline on top of the fill, so the
       // fill carries the whole shape and the stroke is reserved purely for the
       // dashed selection indicator below. Alpha is 0..1 (see note above).
-      g.fill(...shapeColor, alpha);
-      // A negative shape paints in the background colour so it punches a hole
-      // through whatever it overlaps.
-      if (this.inverted) g.fill(...currentColors.bgMain, alpha);
+      if (this.inverted && typeof g.erase === "function") {
+        // A negative is a TRUE cut-out: erase to transparency (destination-out)
+        // so it shows through to whatever is behind it, instead of painting an
+        // opaque background-coloured patch over it. The hole reads as the page
+        // background on-canvas (the canvas element tracks bgMain) and exports as
+        // genuine transparency in the PNG.
+        g.erase();
+        g.noStroke();
+        this.traceBody(g);
+        g.noErase();
+      } else {
+        g.fill(...shapeColor, alpha);
+        // SVG (or any renderer without erase()) falls back to a bg-colour fill.
+        if (this.inverted) g.fill(...currentColors.bgMain, alpha);
+        g.noStroke();
+        this.traceBody(g);
+      }
+
+      // Thin dashed selection indicator, drawn as a stroke-only overlay so it
+      // survives the erase pass above and never doubles the fill alpha.
       if (this.selected) {
-        // Thin dashed selection indicator (not the shape's own outline).
         setLineDash([4, 4]);
         g.stroke(...currentColors.guide, 0.9);
         g.strokeWeight(1);
-      } else {
-        g.noStroke();
+        g.noFill();
+        this.traceBody(g);
+        setLineDash([]);
       }
+    }
+  }
 
-      if (this.joints.length === 1) {
-        g.ellipse(
-          this.joints[0].pos.x,
-          this.joints[0].pos.y,
-          this.strokeW * 1.5,
-          this.strokeW * 1.5
-        );
-      } else if (this.joints.length === 2) {
-        let p1 = this.joints[0].pos;
-        let p2 = this.joints[1].pos;
-        let thickness = max(this.strokeW, 1.5);
-        let angle = atan2(p2.y - p1.y, p2.x - p1.x);
-        let dxOffset = (thickness / 2) * sin(angle);
-        let dyOffset = (thickness / 2) * cos(angle);
-        g.beginShape();
-        g.vertex(p1.x + dxOffset, p1.y - dyOffset);
-        g.vertex(p2.x + dxOffset, p2.y - dyOffset);
-        g.vertex(p2.x - dxOffset, p2.y + dyOffset);
-        g.vertex(p1.x - dxOffset, p1.y + dyOffset);
-        g.endShape(CLOSE);
-      } else {
-        g.beginShape();
-        g.curveVertex(
-          this.joints[this.joints.length - 1].pos.x,
-          this.joints[this.joints.length - 1].pos.y
-        );
-        for (let joint of this.joints) {
-          g.curveVertex(joint.pos.x, joint.pos.y);
-        }
-        g.curveVertex(this.joints[0].pos.x, this.joints[0].pos.y);
-        g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
-        g.endShape(CLOSE);
+  // Issues the closed-shape geometry (begin/vertices/end) for the current joints
+  // WITHOUT setting any fill/stroke styling, so callers can fill, erase or stroke
+  // the same body. Mirrors the fill-mode shaping used above.
+  traceBody(g) {
+    g = g || window;
+    if (this.joints.length === 1) {
+      g.ellipse(
+        this.joints[0].pos.x,
+        this.joints[0].pos.y,
+        this.strokeW * 1.5,
+        this.strokeW * 1.5
+      );
+    } else if (this.joints.length === 2) {
+      let p1 = this.joints[0].pos;
+      let p2 = this.joints[1].pos;
+      let thickness = max(this.strokeW, 1.5);
+      let angle = atan2(p2.y - p1.y, p2.x - p1.x);
+      let dxOffset = (thickness / 2) * sin(angle);
+      let dyOffset = (thickness / 2) * cos(angle);
+      g.beginShape();
+      g.vertex(p1.x + dxOffset, p1.y - dyOffset);
+      g.vertex(p2.x + dxOffset, p2.y - dyOffset);
+      g.vertex(p2.x - dxOffset, p2.y + dyOffset);
+      g.vertex(p1.x - dxOffset, p1.y + dyOffset);
+      g.endShape(CLOSE);
+    } else {
+      g.beginShape();
+      g.curveVertex(
+        this.joints[this.joints.length - 1].pos.x,
+        this.joints[this.joints.length - 1].pos.y
+      );
+      for (let joint of this.joints) {
+        g.curveVertex(joint.pos.x, joint.pos.y);
       }
+      g.curveVertex(this.joints[0].pos.x, this.joints[0].pos.y);
+      g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
+      g.endShape(CLOSE);
     }
   }
 
@@ -391,14 +414,14 @@ class Pole {
     // --- Pole drawing logic for 'pole_adjust' mode ---
     if (interactionState.currentMode === "pole_adjust") {
       if (!interactionState.isDraggingSelection) {
-        if (dist(mouseX, mouseY, this.pos.x, this.pos.y) < this.radius + 5) {
+        if (dist(wmx(), wmy(), this.pos.x, this.pos.y) < this.radius + 5) {
           closestPole = true;
           foundClosestPole = true;
         }
-        interactionState.selectionStartX = mouseX;
-        interactionState.selectionStartY = mouseY;
-        interactionState.selectionEndX = mouseX;
-        interactionState.selectionEndY = mouseY;
+        interactionState.selectionStartX = wmx();
+        interactionState.selectionStartY = wmy();
+        interactionState.selectionEndX = wmx();
+        interactionState.selectionEndY = wmy();
       }
 
       // Style for selected poles

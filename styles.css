@@ -292,10 +292,104 @@ details.collapsible[open] > summary .caret {
   cursor: pointer;
 }
 
+/* Per-layer colour swatch (recolours every line on the layer). */
+.layer-color {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+
 .layer-move {
   display: flex;
   flex-direction: row;
   gap: 2px;
+}
+
+/* ---------------- Bottom layer thumbnails (Photoshop/Illustrator-style) ---- */
+.layer-thumbs {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 10px;
+  z-index: 9;
+  display: flex;
+  gap: 8px;
+  max-width: calc(100% - 120px);
+  padding: 6px 8px;
+  overflow-x: auto;
+  background: rgba(20, 22, 26, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  backdrop-filter: blur(6px);
+}
+
+.layer-thumbs:empty {
+  display: none;
+}
+
+.thumb-tile {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.thumb-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.thumb-tile.off {
+  opacity: 0.45;
+}
+
+.thumb-canvas {
+  display: block;
+  width: 104px;
+  height: 66px;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.thumb-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.thumb-eye {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.85);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.thumb-eye.off {
+  opacity: 0.5;
+}
+
+.thumb-label {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .layer-move button,

@@ -36,6 +36,32 @@ const bgImage = {
   dragOffset: null,
 };
 
+// --- Canvas view (Photoshop-style pan & zoom) ---
+// The artboard is rendered through this transform: world (drawing) coordinates
+// are mapped to screen by  screen = world * scale + offset. Panning changes the
+// offset, zooming changes the scale around the cursor. NOTHING about the actual
+// shapes/circles changes — only how they're viewed (like Photoshop).
+const view = { x: 0, y: 0, scale: 1 };
+const VIEW_MIN_SCALE = 0.1;
+const VIEW_MAX_SCALE = 12;
+// True while the middle mouse button is panning the artboard.
+let isPanning = false;
+
+// Applies the view transform to a drawing target (defaults to the main canvas).
+function applyViewTransform(g) {
+  g = g || window;
+  g.translate(view.x, view.y);
+  g.scale(view.scale);
+}
+// Convert the current cursor position from screen space to world (drawing) space
+// so every tool keeps working under pan/zoom.
+function wmx() {
+  return (mouseX - view.x) / view.scale;
+}
+function wmy() {
+  return (mouseY - view.y) / view.scale;
+}
+
 // Monotonic source of stable Rope uids (see Rope.uid). Never reused, so
 // circle→stroke assignments stay valid across reindexing, undo and save/load.
 let ropeUidSeq = 1;
@@ -62,19 +88,41 @@ let layerIdSeq = 1;
 function nextLayerId() {
   return layerIdSeq++;
 }
+// The blend a new (auto) layer should use for the current background. On a LIGHT
+// canvas, MULTIPLY gives true subtractive / overprint mixing (blue+yellow->green,
+// yellow+red->orange). On a DARK canvas, multiply would turn light shapes black
+// and hide them — white-on-black being the worst case — so we default to SCREEN
+// (additive), which keeps light shapes visible and still mixes overlaps.
+function autoBlendForBg() {
+  return currentColors.bgMain[2] < 50 ? "screen" : "multiply";
+}
 function makeLayer(name) {
   const id = nextLayerId();
   return {
     id,
     name: name || "Layer " + id,
+    // Set true only when the user renames the layer by hand; until then the panel
+    // shows a clean sequential number (1,2,3…) derived from z-order, so deleting
+    // and re-adding layers never leaves gaps like "Layer 221".
+    userNamed: false,
     opacity: 1,
-    // Default to MULTIPLY: on a light background this gives true subtractive /
-    // overprint mixing (blue+yellow->green, yellow+red->orange, many overlaps
-    // ->dark brown), matching the colour reference. SCREEN (additive) is offered
-    // for the dark depth-grid look.
-    blend: "multiply", // "normal" | "multiply" | "screen"
+    blend: autoBlendForBg(), // "normal" | "multiply" | "screen"
+    autoBlend: true,
+    // Per-layer ink: when set, every shape on the layer renders in this colour
+    // (HSB array). null => each shape keeps its own colour.
+    color: null,
     visible: true,
   };
+}
+
+// Re-pick the blend of every auto-blend layer for the current background, so a
+// light->dark (or dark->light) background swap keeps shapes visible instead of
+// silently multiplying white shapes to black.
+function refreshAutoBlends() {
+  for (const l of layers) {
+    if (l.autoBlend && !l.isDepth) l.blend = autoBlendForBg();
+  }
+  if (typeof rebuildLayerPanel === "function") rebuildLayerPanel();
 }
 
 // Maps a layer blend name to the p5 blendMode constant.
@@ -119,11 +167,33 @@ function moveLayer(id, dir) {
   layers[j] = tmp;
   rebuildLayerPanel();
 }
-// Add a new empty layer on top and make it active.
+// Add a new layer on top and make it active. The new layer starts as an
+// independent COPY of the previously active layer's current peg layout (circles
+// + any edits, e.g. a deleted peg), so you can build variations off the last
+// arrangement. After creation the two layers are fully independent — the copies
+// are plain circles (not the regenerating peg-grid), so deleting one on either
+// layer never touches the other.
 function addLayer() {
+  const prevId = activeLayerId;
   const l = makeLayer();
   layers.push(l);
+  // Clone the previous layer's pegs onto the new layer.
+  const copies = [];
+  for (const p of poles) {
+    if (p.layerId !== prevId) continue;
+    const dup = deepCopyPole(p);
+    dup.layerId = l.id;
+    dup.generated = false; // a static snapshot, not the live regenerating grid
+    dup.isSelected = false;
+    dup.lastSelected = false;
+    copies.push(dup);
+  }
+  for (const c of copies) poles.push(c);
   activeLayerId = l.id;
+  commitFrame();
+  selectedPoles = [];
+  selectedRope = null;
+  syncShapeControls();
   rebuildLayerPanel();
   saveState();
 }
@@ -269,10 +339,23 @@ function updateGuideColor() {
   currentColors.guide = b < 50 ? [0, 0, 92] : [210, 10, 20];
 }
 
-// Applies a new background colour (HSB array) and keeps guides legible.
+// Applies a new background colour (HSB array) and keeps guides legible. Also
+// keeps the canvas element's CSS background in sync so transparent negative
+// cut-outs (erased to nothing) read as the background colour rather than the
+// page behind the canvas, and re-picks auto blend modes so shapes stay visible
+// on a dark canvas (white-on-black multiply would otherwise vanish).
 function setBackgroundColor(hsb) {
   currentColors.bgMain = [...hsb];
   updateGuideColor();
+  syncCanvasBg();
+  if (typeof layers !== "undefined" && layers.length) refreshAutoBlends();
+}
+
+// Mirror the p5 background colour onto the #canvas element so erased holes show
+// the background colour instead of the (often dark) page underneath.
+function syncCanvasBg() {
+  const el = document.getElementById("canvas");
+  if (el) el.style.background = hsbToHex(currentColors.bgMain);
 }
 
 // --- Undo/Redo (per current frame) ---
@@ -295,6 +378,7 @@ function setup() {
 
   activeColor = [...currentColors.textMain];
   updateGuideColor();
+  syncCanvasBg();
   ensureLayers();
 
   initializeUI();
@@ -361,18 +445,32 @@ function draw() {
   }
 
   background(...currentColors.bgMain);
+  updatePhysics(currentTension);
+
+  // World-space "behind" content (reference image, snap grid) under the view.
+  push();
+  applyViewTransform();
   drawBackgroundImage();
   handleBackground();
-  updatePhysics(currentTension);
+  pop();
+
+  // The shape stack, then overlays + in-progress sketch line, all in world space.
+  push();
+  applyViewTransform();
+  drawRopesOnly(ropeThickness);
   drawPoles();
-  drawRopes(ropeThickness);
   drawAssignments();
   drawAlignGuides();
   drawCreatePoleCrosshair();
+  drawSketchLine();
   drawSelectionBox();
+  pop();
+  // The trashcan is a fixed screen-space drop target (bottom-left corner).
   drawTrashcan();
   updateUIText();
   updateContextBar();
+  // Keep the bottom layer thumbnails live (a few times per second is plenty).
+  if (frameCount % 15 === 0) refreshThumbImages();
 }
 
 // --- Tools, grid & contextual bar ---
@@ -619,6 +717,10 @@ function initToolsAndExport() {
 
   addClickHandler("ui-export-open", toggleExportPanel);
   addClickHandler("ui-export-close", closeExportPanel);
+  addClickHandler("ui-export-png", () => {
+    closeExportPanel();
+    exportPNG();
+  });
   addClickHandler("ui-export-svg", exportSVGActive);
   addClickHandler("ui-export-gif", () => {
     closeExportPanel();
@@ -1055,6 +1157,13 @@ function poleOnActiveLayer(p) {
   return p.layerId == null || p.layerId === activeLayerId;
 }
 
+// True when a rope can be edited/selected right now: it lives on the ACTIVE
+// layer and isn't a frozen depth copy. Selecting a layer scopes editing to that
+// layer only, so dragging/reshaping lines never disturbs another layer's content.
+function ropeIsEditable(r) {
+  return !r.frozen && r.layerId === activeLayerId;
+}
+
 function drawPoles() {
   for (let pole of poles) {
     if (!poleOnActiveLayer(pole)) continue;
@@ -1066,6 +1175,13 @@ function drawPoles() {
 // its own blend mode (Normal or Multiply) and opacity, so stacked translucent
 // colours blend into new colours and depth reads correctly.
 function drawRopes(ropeThickness) {
+  drawRopesOnly(ropeThickness);
+  drawSketchLine();
+}
+
+// The shape stack only (no in-progress sketch line). Drawn layer by layer, back
+// to front, each composited with its own canvas blend mode + opacity.
+function drawRopesOnly(ropeThickness) {
   for (const layer of layers) {
     if (!layer.visible) continue;
     const inLayer = ropes.filter((r) => r.layerId === layer.id);
@@ -1080,7 +1196,10 @@ function drawRopes(ropeThickness) {
     }
     blendMode(BLEND);
   }
-  // sketch line
+}
+
+// The in-progress pen trace (a thin guide line that follows the cursor).
+function drawSketchLine() {
   if (
     interactionState.currentMode === "rope" &&
     interactionState.isDrawingRope &&
@@ -1091,7 +1210,7 @@ function drawRopes(ropeThickness) {
     noFill();
     beginShape();
     for (let p of currentRopePoints) vertex(p.x, p.y);
-    vertex(mouseX, mouseY);
+    vertex(wmx(), wmy());
     endShape();
   }
 }
@@ -1104,9 +1223,9 @@ function drawCreatePoleCrosshair() {
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
   // Over a selectable object the tool is "deactivated" — hide the ghost so it's
   // clear no circle will be dropped here.
-  if (selectableAtPoint(mouseX, mouseY)) return;
+  if (selectableAtPoint(wmx(), wmy())) return;
 
-  const s = snapPoint(mouseX, mouseY);
+  const s = snapPoint(wmx(), wmy());
   noFill();
   setLineDash([4, 4]);
   stroke(...currentColors.link, 0.5);
@@ -1544,6 +1663,7 @@ function buildDepthGrid(silent) {
 
   const depthLayer = makeLayer("Depth");
   depthLayer.isDepth = true;
+  depthLayer.autoBlend = false; // depth picks its own blend from the bg below
   // On a dark canvas, SCREEN (additive) brightens overlaps like the black depth
   // reference; on a light canvas straight alpha-over reads as depth.
   depthLayer.blend = currentColors.bgMain[2] < 50 ? "screen" : "normal";
@@ -1766,12 +1886,20 @@ function refreshPegGridLive() {
 
 function mousePressed() {
   if (animation.playing) return;
-  if (mouseButton !== LEFT) return;
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+
+  // Middle mouse button: start panning the artboard (Photoshop-style). Works in
+  // every tool and never touches the drawing.
+  if (mouseButton === CENTER) {
+    isPanning = true;
+    cursor("grabbing");
+    return false;
+  }
+  if (mouseButton !== LEFT) return;
 
   // Background-edit mode: drag the reference image instead of using a tool.
   if (interactionState.bgEditMode && bgImage.visible) {
-    bgImage.dragOffset = { x: bgImage.x - mouseX, y: bgImage.y - mouseY };
+    bgImage.dragOffset = { x: bgImage.x - wmx(), y: bgImage.y - wmy() };
     return;
   }
 
@@ -1800,6 +1928,7 @@ function ropeAtPoint(x, y, tol) {
   let best = null;
   let bestSq = Infinity;
   for (const rope of ropes) {
+    if (!ropeIsEditable(rope)) continue; // only the active layer is interactive
     const js = rope.joints;
     if (!js || js.length < 2) continue;
     for (let i = 0; i < js.length; i++) {
@@ -1826,6 +1955,7 @@ function selectableAtPoint(x, y) {
   const grab = poleSettings.defaultRadius * 0.45;
   const grabSq = grab * grab;
   for (const rope of ropes) {
+    if (!ropeIsEditable(rope)) continue;
     for (const j of rope.joints) {
       if (j.pos && distSq(x, y, j.pos.x, j.pos.y) < grabSq) return true;
     }
@@ -1838,11 +1968,11 @@ function selectableAtPoint(x, y) {
 // cursor is over an existing selectable object the tool "deactivates" and falls
 // back to select/edit behaviour, so we never drop a circle behind something.
 function pressCircleTool() {
-  if (selectableAtPoint(mouseX, mouseY)) {
+  if (selectableAtPoint(wmx(), wmy())) {
     pressSelectTool();
     return;
   }
-  const s = snapPoint(mouseX, mouseY);
+  const s = snapPoint(wmx(), wmy());
   const pole = new Pole(s.x, s.y, poleSettings.defaultRadius);
   pole.isEnabled = true;
   pole.id = poles.length;
@@ -1859,12 +1989,12 @@ function pressCircleTool() {
 // begin a fresh trace.
 function pressPenTool() {
   const hovered = ropeAtPoint(
-    mouseX,
-    mouseY,
+    wmx(),
+    wmy(),
     max(12, poleSettings.defaultRadius * 0.5)
   );
   if (hovered) {
-    const joint = nearestJointOf(hovered, mouseX, mouseY);
+    const joint = nearestJointOf(hovered, wmx(), wmy());
     if (joint) {
       beginJointDrag(hovered, joint);
       return;
@@ -1874,7 +2004,7 @@ function pressPenTool() {
   selectedPoles = [];
   for (const r of ropes) r.selected = false;
   interactionState.isDrawingRope = true;
-  currentRopePoints = [createVector(mouseX, mouseY)];
+  currentRopePoints = [createVector(wmx(), wmy())];
 }
 
 // Grabs a rope joint for dragging: selects the rope and pins a short span
@@ -1923,9 +2053,10 @@ function pressSelectTool() {
   const grab = poleSettings.defaultRadius * 0.45;
   const grabSq = grab * grab;
   for (const rope of ropes) {
+    if (!ropeIsEditable(rope)) continue; // editing is scoped to the active layer
     for (const joint of rope.joints) {
       if (!joint.pos) continue;
-      const dSq = distSq(mouseX, mouseY, joint.pos.x, joint.pos.y);
+      const dSq = distSq(wmx(), wmy(), joint.pos.x, joint.pos.y);
       if (dSq < grabSq && dSq < minDistSq) {
         minDistSq = dSq;
         closestJoint = joint;
@@ -1945,7 +2076,7 @@ function pressSelectTool() {
     pole.lastSelected = false;
     if (!pole.pos) continue;
     if (!poleOnActiveLayer(pole)) continue;
-    if (dist(mouseX, mouseY, pole.pos.x, pole.pos.y) < pole.radius + 5) {
+    if (dist(wmx(), wmy(), pole.pos.x, pole.pos.y) < pole.radius + 5) {
       clicked = pole;
       pole.lastSelected = true;
       textRadius = pole.radius;
@@ -1969,7 +2100,7 @@ function pressSelectTool() {
       interactionState.poleInteractionTarget = dup;
       interactionState.poleDragOffset = p5.Vector.sub(
         dup.pos,
-        createVector(mouseX, mouseY)
+        createVector(wmx(), wmy())
       );
       return;
     }
@@ -1984,7 +2115,7 @@ function pressSelectTool() {
       interactionState.poleInteractionTarget = clicked;
       interactionState.poleDragOffset = p5.Vector.sub(
         clicked.pos,
-        createVector(mouseX, mouseY)
+        createVector(wmx(), wmy())
       );
     }
     return;
@@ -1996,19 +2127,26 @@ function pressSelectTool() {
   for (const r of ropes) r.selected = false;
   interactionState.poleInteractionTarget = null;
   interactionState.poleDragOffset = null;
-  interactionState.selectionStartX = mouseX;
-  interactionState.selectionStartY = mouseY;
+  interactionState.selectionStartX = wmx();
+  interactionState.selectionStartY = wmy();
   interactionState.isDraggingSelection = true;
 }
 
 function mouseDragged() {
   if (animation.playing) return;
+
+  // Middle-button pan: shift the view by the cursor's screen-space movement.
+  if (isPanning || mouseButton === CENTER) {
+    view.x += mouseX - pmouseX;
+    view.y += mouseY - pmouseY;
+    return false;
+  }
   if (mouseButton !== LEFT) return;
 
   // Background-edit mode: move the reference image (snap to grid if asked).
   if (interactionState.bgEditMode && bgImage.visible && bgImage.dragOffset) {
-    let nx = mouseX + bgImage.dragOffset.x;
-    let ny = mouseY + bgImage.dragOffset.y;
+    let nx = wmx() + bgImage.dragOffset.x;
+    let ny = wmy() + bgImage.dragOffset.y;
     if (interactionState.bgSnap) {
       const s = snapToGrid(nx, ny);
       nx = s.x;
@@ -2031,7 +2169,7 @@ function mouseDragged() {
     const c = interactionState.newCircle.pos;
     interactionState.newCircle.radius = max(
       poleSettings.minRadius,
-      dist(c.x, c.y, mouseX, mouseY)
+      dist(c.x, c.y, wmx(), wmy())
     );
     textRadius = interactionState.newCircle.radius;
     return;
@@ -2042,7 +2180,7 @@ function mouseDragged() {
   // through to the shared line-drag logic below.)
   if (tool === "pen" && interactionState.isDrawingRope) {
     if (currentRopePoints.length > 0) {
-      const cur = createVector(mouseX, mouseY);
+      const cur = createVector(wmx(), wmy());
       const last = currentRopePoints[currentRopePoints.length - 1];
       if (distSq(cur.x, cur.y, last.x, last.y) > ropeSettings.minDrawDistSq) {
         currentRopePoints.push(cur);
@@ -2069,8 +2207,8 @@ function mouseDragged() {
     const leadX = lead.pos.x;
     const leadY = lead.pos.y;
     const snapped = snapPoint(
-      mouseX + interactionState.poleDragOffset.x,
-      mouseY + interactionState.poleDragOffset.y
+      wmx() + interactionState.poleDragOffset.x,
+      wmy() + interactionState.poleDragOffset.y
     );
     // Ctrl: Illustrator-style smart guides — snap the lead circle's centre to
     // align horizontally / vertically with the nearest other circle.
@@ -2114,12 +2252,12 @@ function mouseDragged() {
 
   // Marquee selection.
   if (interactionState.isDraggingSelection) {
-    interactionState.selectionEndX = mouseX;
-    interactionState.selectionEndY = mouseY;
-    const rX = min(interactionState.selectionStartX, mouseX);
-    const rY = min(interactionState.selectionStartY, mouseY);
-    const rW = abs(interactionState.selectionStartX - mouseX);
-    const rH = abs(interactionState.selectionStartY - mouseY);
+    interactionState.selectionEndX = wmx();
+    interactionState.selectionEndY = wmy();
+    const rX = min(interactionState.selectionStartX, wmx());
+    const rY = min(interactionState.selectionStartY, wmy());
+    const rW = abs(interactionState.selectionStartX - wmx());
+    const rH = abs(interactionState.selectionStartY - wmy());
     if (!keyIsDown(SHIFT)) selectedPoles = [];
     hoverPoles = [];
     for (const pole of poles) {
@@ -2138,6 +2276,13 @@ function mouseDragged() {
 
 function mouseReleased() {
   if (animation.playing) return;
+
+  // End a middle-button pan.
+  if (isPanning || mouseButton === CENTER) {
+    isPanning = false;
+    cursor(ARROW);
+    return;
+  }
   if (mouseButton !== LEFT) return;
 
   // End a background-image drag.
@@ -2216,10 +2361,10 @@ function mouseReleased() {
   // Finished a marquee selection.
   if (interactionState.isDraggingSelection) {
     interactionState.isDraggingSelection = false;
-    const rX = min(interactionState.selectionStartX, mouseX);
-    const rY = min(interactionState.selectionStartY, mouseY);
-    const rW = abs(interactionState.selectionStartX - mouseX);
-    const rH = abs(interactionState.selectionStartY - mouseY);
+    const rX = min(interactionState.selectionStartX, wmx());
+    const rY = min(interactionState.selectionStartY, wmy());
+    const rW = abs(interactionState.selectionStartX - wmx());
+    const rH = abs(interactionState.selectionStartY - wmy());
     if (!keyIsDown(SHIFT)) selectedPoles = [];
     for (const pole of poles) {
       if (!poleOnActiveLayer(pole)) continue;
@@ -2265,6 +2410,14 @@ function keyPressed() {
       renderState.ropeRenderModes.length;
   }
   if (key === "g" || key === "G") toggleGrid();
+
+  // Reset the pan/zoom view to 1:1, centred (Photoshop's "fit/100%").
+  if (key === "0") {
+    view.x = 0;
+    view.y = 0;
+    view.scale = 1;
+    return false;
+  }
 
   // Delete the current selection (circles or a line).
   if (keyCode === 8 || keyCode === 46) {
@@ -2341,6 +2494,20 @@ function applyGridRadius(r) {
   return r;
 }
 
+// Zooms the view toward the cursor so the world point under the pointer stays
+// fixed (exactly like Photoshop). Only the view changes — never the geometry.
+function zoomViewAt(sx, sy, factor) {
+  const newScale = constrain(view.scale * factor, VIEW_MIN_SCALE, VIEW_MAX_SCALE);
+  if (newScale === view.scale) return;
+  // World point currently under the cursor.
+  const wx = (sx - view.x) / view.scale;
+  const wy = (sy - view.y) / view.scale;
+  view.scale = newScale;
+  // Re-anchor so that same world point stays under the cursor.
+  view.x = sx - wx * view.scale;
+  view.y = sy - wy * view.scale;
+}
+
 function mouseWheel(event) {
   if (animation.playing) return;
 
@@ -2352,30 +2519,23 @@ function mouseWheel(event) {
     return false;
   }
 
-  const step = wheelRadiusStep(event);
-
-  // Circle tool: the wheel sizes the to-be-placed circle (and the one being
-  // dragged out, if mid-placement).
-  if (interactionState.tool === "circle") {
-    let r = applyGridRadius(poleSettings.defaultRadius + step);
-    r = constrain(r, poleSettings.minRadius, poleSettings.maxRadius);
-    poleSettings.defaultRadius = r;
-    if (interactionState.newCircle) {
-      interactionState.newCircle.radius = r;
-      textRadius = r;
-    }
-    return false;
-  }
-
-  // Otherwise resize the selected circle(s).
+  // A selected circle (Select tool): the wheel resizes it — the only time scroll
+  // changes geometry. Pen tool never resizes; a non-circle selection falls
+  // through to zoom.
   if (selectedPoles.length > 0 && interactionState.tool !== "pen") {
+    const step = wheelRadiusStep(event);
     for (const pole of selectedPoles) {
       pole.radius = max(applyGridRadius(pole.radius + step), poleSettings.minRadius);
       if (pole.lastSelected) textRadius = pole.radius;
     }
     return false;
   }
-  return true;
+
+  // Default: zoom the artboard toward the cursor. This NEVER changes the actual
+  // dimensions of lines/circles — only the view (Photoshop-style).
+  const factor = event.delta > 0 ? 0.9 : 1 / 0.9;
+  zoomViewAt(mouseX, mouseY, factor);
+  return false;
 }
 
 // --- Other Functions ---
@@ -2396,34 +2556,68 @@ function toggleInteractionMode() {
   saveState();
 }
 
-function exportAsSVG() {
-  let svgGfx = createGraphics(
-    sketchDimensions.width,
-    sketchDimensions.height,
-    SVG
-  );
-  svgGfx.colorMode(HSB, 360, 100, 100, 1.0);
-  svgGfx.background(...currentColors.bgMain);
-  // Force the full-colour fill render: while a non-pen tool is active the
-  // on-canvas mode dims shapes for editing, which we don't want in the export.
+// Margin (px) added around the content bounds on every static export, on top of
+// the half-stroke padding contentBounds already includes, so thick strokes are
+// never clipped at the edge.
+const EXPORT_MARGIN = 24;
+
+// Computes the auto-sized export box for the current drawing: the bounding box of
+// all visible shapes (already padded by half their stroke width) plus a uniform
+// margin. Returns { w, h, offX, offY } where (offX,offY) maps world → buffer.
+function exportBox() {
+  const b = contentBounds({ visibleOnly: true });
+  const w = Math.max(1, Math.ceil(b.maxX - b.minX) + EXPORT_MARGIN * 2);
+  const h = Math.max(1, Math.ceil(b.maxY - b.minY) + EXPORT_MARGIN * 2);
+  return { w, h, offX: EXPORT_MARGIN - b.minX, offY: EXPORT_MARGIN - b.minY };
+}
+
+// Paints the drawing into a graphics target, layer by layer (back to front),
+// honouring per-layer blend, opacity and visibility — so the export matches what
+// is on screen exactly, including the multiply overprint. `offX/offY` shift world
+// coordinates into the (auto-sized) buffer.
+function paintExport(g, offX, offY) {
   const prevMode = interactionState.currentMode;
   const prevSelected = ropes.map((r) => r.selected);
   interactionState.currentMode = "rope";
-  for (let rope of ropes) rope.selected = false;
-  // Draw layer by layer, back to front, honouring per-layer opacity/visibility.
-  // (Blend modes are intentionally not emitted — SVG renderers vary in support.)
+  for (const rope of ropes) rope.selected = false;
+  g.push();
+  g.translate(offX, offY);
   for (const layer of layers) {
     if (!layer.visible) continue;
+    if (typeof g.blendMode === "function") g.blendMode(blendConst(layer.blend));
     for (const rope of ropes) {
       if (rope.layerId !== layer.id) continue;
-      rope.draw(svgGfx, layer.opacity);
+      rope.draw(g, layer.opacity);
     }
+    if (typeof g.blendMode === "function") g.blendMode(BLEND);
   }
+  g.pop();
   interactionState.currentMode = prevMode;
   ropes.forEach((r, i) => (r.selected = prevSelected[i]));
-  let currentTime = Date.now();
-  let filename = "ahof_" + currentTime + ".svg";
-  save(svgGfx, filename);
+}
+
+// PNG export — raster, auto-sized to the content, colour-accurate including the
+// multiply blend (the background is painted first so multiply overprints exactly
+// as on screen; negative cut-outs erase to genuine transparency).
+function exportPNG() {
+  const box = exportBox();
+  const g = createGraphics(box.w, box.h);
+  g.colorMode(HSB, 360, 100, 100, 1.0);
+  g.background(...currentColors.bgMain);
+  paintExport(g, box.offX, box.offY);
+  save(g, "ahof_" + Date.now() + ".png");
+  setTimeout(() => g.remove && g.remove(), 0);
+}
+
+function exportAsSVG() {
+  const box = exportBox();
+  let svgGfx = createGraphics(box.w, box.h, SVG);
+  svgGfx.colorMode(HSB, 360, 100, 100, 1.0);
+  svgGfx.background(...currentColors.bgMain);
+  // SVG stays a vector export and composites in sRGB; PNG is the fully
+  // colour-accurate raster export of the vivid linear-light blend.
+  paintExport(svgGfx, box.offX, box.offY);
+  save(svgGfx, "ahof_" + Date.now() + ".svg");
 }
 
 // --- Animation export (video / GIF) ---
@@ -2786,6 +2980,20 @@ function initLayersDepthAndCanvas() {
       if (hasActiveGeneratedGrid()) initializePoles();
     });
 
+  // "All circle Ø": set the diameter of every circle on the board at once.
+  const allDia = document.getElementById("all-diameter-slider");
+  if (allDia) {
+    const out = document.querySelector(".all-diameter-output");
+    if (out) out.textContent = allDia.value;
+    allDia.addEventListener("input", () => {
+      const r = Math.max(poleSettings.minRadius, parseFloat(allDia.value) / 2);
+      for (const p of poles) p.radius = r;
+      textRadius = r;
+      if (out) out.textContent = allDia.value;
+    });
+    allDia.addEventListener("change", () => saveState());
+  }
+
   // Depth-grid parameters. Once depth is on, changing any value re-applies it
   // live (no need to keep clicking "build"). 'input' is live (no undo spam),
   // 'change' records one undo step.
@@ -2810,6 +3018,7 @@ function initLayersDepthAndCanvas() {
   rebuildLayerPanel();
   linkSliderNumbers();
 }
+
 
 // Pairs every range slider with an optional number input (markup carries
 // `data-slider="<sliderId>"`). Dragging the slider updates the number; typing a
@@ -2848,7 +3057,196 @@ function linkSliderNumbers() {
 // Renders the Layers panel: one row per layer (top of the list = front), with
 // visibility, name (click to make active), opacity, blend mode, reorder and
 // delete. Also refreshes the Shape panel's layer dropdown.
+// Clean, always-sequential display name for a layer. Until the user renames it
+// by hand, a normal layer shows "Layer <n>" where n counts the non-depth layers
+// from back (1) to front — so deleting and re-adding layers never leaves gaps.
+function layerDisplayName(l) {
+  if (l.userNamed) return l.name;
+  if (l.isDepth) return "Depth";
+  let n = 0;
+  for (const x of layers) {
+    if (x.isDepth) continue;
+    n++;
+    if (x === l) return "Layer " + n;
+  }
+  return l.name;
+}
+
+// Recolour every shape sitting on a layer to a single colour (HSB array). Used by
+// the per-layer colour swatch: pick a colour on the layer and all its lines take
+// it; to recolour just one line, click that line and use the Shape colour.
+function recolorLayer(layerId, hsb) {
+  let changed = false;
+  for (const f of frames) {
+    for (const r of f.ropes) {
+      if (r.layerId === layerId && !r.frozen) {
+        r.color = [...hsb];
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+// Axis-aligned bounding box of the drawn content (rope outlines), expanded by
+// each rope's half stroke width so thick strokes aren't clipped. Used for the
+// layer thumbnails and the auto-sized exports. Falls back to the full canvas
+// when there's nothing drawn yet.
+function contentBounds(opts) {
+  opts = opts || {};
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let any = false;
+  for (const r of ropes) {
+    if (opts.visibleOnly) {
+      const ly = getLayer(r.layerId);
+      if (ly && !ly.visible) continue;
+    }
+    if (opts.layerId != null && r.layerId !== opts.layerId) continue;
+    const hw = (r.strokeW || 0) / 2 + 1;
+    for (const j of r.joints) {
+      if (!j.pos) continue;
+      minX = Math.min(minX, j.pos.x - hw);
+      minY = Math.min(minY, j.pos.y - hw);
+      maxX = Math.max(maxX, j.pos.x + hw);
+      maxY = Math.max(maxY, j.pos.y + hw);
+      any = true;
+    }
+  }
+  if (opts.includePoles) {
+    for (const p of poles) {
+      if (opts.layerId != null && !(p.layerId == null || p.layerId === opts.layerId))
+        continue;
+      if (!p.pos) continue;
+      minX = Math.min(minX, p.pos.x - p.radius);
+      minY = Math.min(minY, p.pos.y - p.radius);
+      maxX = Math.max(maxX, p.pos.x + p.radius);
+      maxY = Math.max(maxY, p.pos.y + p.radius);
+      any = true;
+    }
+  }
+  if (!any) return { minX: 0, minY: 0, maxX: width, maxY: height, empty: true };
+  return { minX, minY, maxX, maxY, empty: false };
+}
+
+// Reusable offscreen buffer for the layer thumbnails.
+let thumbBuf = null;
+const THUMB_W = 104;
+const THUMB_H = 66;
+
+// Shared framing for the thumbnails so every tile lines up with the others.
+function thumbFrame() {
+  const b = contentBounds({ includePoles: true });
+  const bw = Math.max(1, b.maxX - b.minX);
+  const bh = Math.max(1, b.maxY - b.minY);
+  const pad = 6;
+  const s = Math.min((THUMB_W - pad * 2) / bw, (THUMB_H - pad * 2) / bh);
+  return { b, ox: (THUMB_W - bw * s) / 2, oy: (THUMB_H - bh * s) / 2, s };
+}
+
+// Paints one layer's shapes into thumbBuf at thumbnail scale, then copies the
+// pixels into the given <canvas>. Editing mode is forced to "rope" so the
+// miniature uses the clean full-colour fill render.
+function paintLayerThumb(layer, frame, canvasEl) {
+  if (!thumbBuf) {
+    thumbBuf = createGraphics(THUMB_W, THUMB_H);
+    thumbBuf.colorMode(HSB, 360, 100, 100, 1.0);
+  }
+  const prevMode = interactionState.currentMode;
+  interactionState.currentMode = "rope";
+  thumbBuf.push();
+  thumbBuf.clear();
+  thumbBuf.background(...currentColors.bgMain);
+  thumbBuf.translate(frame.ox, frame.oy);
+  thumbBuf.scale(frame.s);
+  thumbBuf.translate(-frame.b.minX, -frame.b.minY);
+  thumbBuf.blendMode(blendConst(layer.blend));
+  for (const r of ropes) {
+    if (r.layerId !== layer.id) continue;
+    const wasSel = r.selected;
+    r.selected = false;
+    r.draw(thumbBuf, layer.opacity);
+    r.selected = wasSel;
+  }
+  thumbBuf.blendMode(BLEND);
+  thumbBuf.pop();
+  interactionState.currentMode = prevMode;
+  canvasEl.getContext("2d").drawImage(thumbBuf.elt, 0, 0);
+}
+
+// Renders the bottom layer-preview strip: one small thumbnail per layer (front
+// layer at the LEFT), each a live miniature of just that layer's shapes. Click a
+// tile to make the layer active; the eye toggles its visibility.
+function renderLayerThumbs() {
+  const host = document.getElementById("layer-thumbs");
+  if (!host || typeof createGraphics !== "function") return;
+  const frame = thumbFrame();
+  host.innerHTML = "";
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const l = layers[i];
+    const tile = document.createElement("div");
+    tile.className =
+      "thumb-tile" +
+      (l.id === activeLayerId ? " active" : "") +
+      (l.visible ? "" : " off");
+
+    const c = document.createElement("canvas");
+    c.width = THUMB_W;
+    c.height = THUMB_H;
+    c.className = "thumb-canvas";
+    c.title = "Click to make this the active layer";
+    paintLayerThumb(l, frame, c);
+    c.addEventListener("click", () => {
+      if (l.isDepth) return;
+      activeLayerId = l.id;
+      syncShapeControls();
+      rebuildLayerPanel();
+    });
+
+    const bar = document.createElement("div");
+    bar.className = "thumb-bar";
+    const eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "thumb-eye" + (l.visible ? "" : " off");
+    eye.textContent = l.visible ? "◉" : "○";
+    eye.title = l.visible ? "Hide layer" : "Show layer";
+    eye.addEventListener("click", (e) => {
+      e.stopPropagation();
+      l.visible = !l.visible;
+      rebuildLayerPanel();
+    });
+    const lbl = document.createElement("span");
+    lbl.className = "thumb-label";
+    lbl.textContent = layerDisplayName(l);
+    bar.appendChild(eye);
+    bar.appendChild(lbl);
+
+    tile.appendChild(c);
+    tile.appendChild(bar);
+    host.appendChild(tile);
+  }
+}
+
+// Lightweight per-tick refresh: just repaint the existing tile canvases so the
+// previews stay live as you draw, without rebuilding the DOM (which would drop
+// listeners and flicker). Falls back to a full rebuild if the strip is stale.
+function refreshThumbImages() {
+  const host = document.getElementById("layer-thumbs");
+  if (!host) return;
+  const canvases = host.querySelectorAll("canvas.thumb-canvas");
+  if (canvases.length !== layers.length) {
+    renderLayerThumbs();
+    return;
+  }
+  const frame = thumbFrame();
+  // Tiles are laid out front-first (layers reversed); match that order here.
+  let k = 0;
+  for (let i = layers.length - 1; i >= 0; i--) {
+    paintLayerThumb(layers[i], frame, canvases[k++]);
+  }
+}
+
 function rebuildLayerPanel() {
+  renderLayerThumbs();
   const list = document.getElementById("layer-list");
   if (list) {
     list.innerHTML = "";
@@ -2870,19 +3268,37 @@ function rebuildLayerPanel() {
 
       const name = document.createElement("span");
       name.className = "layer-name";
-      name.textContent = l.name;
+      name.textContent = layerDisplayName(l);
       name.title = "Click to make this the active layer · double-click to rename";
       name.addEventListener("click", () => {
+        if (l.isDepth) return; // depth is generated; never the active draw layer
         activeLayerId = l.id;
+        syncShapeControls();
         rebuildLayerPanel();
       });
       name.addEventListener("dblclick", () => {
-        const n = prompt("Layer name", l.name);
+        const n = prompt("Layer name", layerDisplayName(l));
         if (n) {
           l.name = n;
+          l.userNamed = true;
           rebuildLayerPanel();
         }
       });
+
+      // Per-layer colour swatch: recolours every line on this layer at once.
+      const swatch = document.createElement("input");
+      swatch.type = "color";
+      swatch.className = "layer-color";
+      swatch.title = "Recolour every line on this layer";
+      swatch.value = hsbToHex(l.color || activeColor || currentColors.textMain);
+      swatch.addEventListener("input", () => {
+        const hsb = hexToHsb(swatch.value);
+        l.color = hsb;
+        recolorLayer(l.id, hsb);
+        renderLayerThumbs();
+        if (selectedRope && selectedRope.layerId === l.id) syncShapeControls();
+      });
+      swatch.addEventListener("change", () => saveState());
 
       const move = document.createElement("div");
       move.className = "layer-move";
@@ -2960,6 +3376,8 @@ function rebuildLayerPanel() {
       }
       blend.addEventListener("change", () => {
         l.blend = blend.value;
+        // A hand-picked blend stops tracking the background brightness.
+        l.autoBlend = false;
       });
       blendRow.appendChild(blendLabel);
       blendRow.appendChild(blend);
@@ -2968,6 +3386,7 @@ function rebuildLayerPanel() {
       head.className = "layer-head";
       head.appendChild(vis);
       head.appendChild(name);
+      head.appendChild(swatch);
       head.appendChild(move);
       head.appendChild(del);
 
@@ -2988,9 +3407,10 @@ function populateShapeLayerSelect() {
   sel.innerHTML = "";
   for (let i = layers.length - 1; i >= 0; i--) {
     const l = layers[i];
+    if (l.isDepth) continue; // depth is generated; not a shape-assignment target
     const o = document.createElement("option");
     o.value = l.id;
-    o.textContent = l.name;
+    o.textContent = layerDisplayName(l);
     sel.appendChild(o);
   }
   sel.value = selectedRope ? selectedRope.layerId : activeLayerId;
@@ -3085,8 +3505,11 @@ function serializeProject() {
     layers: layers.map((l) => ({
       id: l.id,
       name: l.name,
+      userNamed: !!l.userNamed,
       opacity: l.opacity,
       blend: l.blend,
+      autoBlend: !!l.autoBlend,
+      color: l.color ? [...l.color] : null,
       visible: l.visible,
       isDepth: !!l.isDepth,
     })),
@@ -3176,8 +3599,13 @@ function loadProject(obj) {
     layers = obj.layers.map((l) => ({
       id: l.id,
       name: l.name || "Layer " + l.id,
+      userNamed: !!l.userNamed,
       opacity: typeof l.opacity === "number" ? l.opacity : 1,
       blend: ["multiply", "screen", "normal"].includes(l.blend) ? l.blend : "multiply",
+      // Older files have no autoBlend flag; treat their saved blend as a manual
+      // choice (don't let it get re-picked under the cursor).
+      autoBlend: l.autoBlend === true,
+      color: Array.isArray(l.color) ? [...l.color] : null,
       visible: l.visible !== false,
       isDepth: !!l.isDepth,
     }));
