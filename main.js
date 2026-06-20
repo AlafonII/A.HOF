@@ -85,6 +85,12 @@ function makeLayer(name) {
     // Per-layer ink: when set, every shape on the layer renders in this colour
     // (HSB array). null => each shape keeps its own colour.
     color: null,
+    // Per-layer line width — every (non-frozen) shape on the layer draws at this
+    // width. Seeds from the current Style line-width slider when available.
+    lineWidth:
+      uiElements && uiElements.strokeSlider
+        ? parseFloat(uiElements.strokeSlider.value)
+        : 6,
     visible: true,
   };
 }
@@ -150,6 +156,16 @@ function moveLayer(id, dir) {
 function addLayer() {
   const prevId = activeLayerId;
   const l = makeLayer();
+  // Inherit the previous layer's presets (opacity, blend, colour, line width) so
+  // a new layer starts looking like the one it was created from.
+  const prev = getLayer(prevId);
+  if (prev && !prev.isDepth) {
+    l.opacity = prev.opacity;
+    l.blend = prev.blend;
+    l.autoBlend = prev.autoBlend;
+    l.color = prev.color ? [...prev.color] : null;
+    l.lineWidth = layerLineWidth(prev);
+  }
   layers.push(l);
   // Clone the previous layer's pegs onto the new layer.
   const copies = [];
@@ -592,8 +608,10 @@ function wireContextInputs() {
     r.addEventListener("change", () => {
       const p = selectedPoles[0];
       if (!p) return;
-      p.radius = max(poleSettings.minRadius, parseFloat(r.value) || poleSettings.minRadius);
+      // Cap so a typed radius can't make it overlap its neighbours.
+      p.radius = capPoleRadius(p, parseFloat(r.value) || poleSettings.minRadius);
       textRadius = p.radius;
+      r.value = round(p.radius);
       saveState();
     });
   if (x)
@@ -1164,8 +1182,9 @@ function drawRopesOnly(ropeThickness) {
     // (dark depth-grid look); NORMAL is straight alpha-over.
     blendMode(blendConst(layer.blend));
     for (const rope of inLayer) {
-      // Depth-grid copies keep their own width; live shapes track the slider.
-      if (!rope.frozen) rope.strokeW = ropeThickness;
+      // Depth-grid copies keep their own width; live shapes track the LAYER's
+      // line width.
+      if (!rope.frozen) rope.strokeW = layerLineWidth(layer);
       rope.draw(window, layer.opacity);
     }
     blendMode(BLEND);
@@ -1428,9 +1447,18 @@ function initializeUI() {
     document.querySelector(".chaos-output").textContent =
       uiElements.chaosSlider.value;
   });
+  // The global Style "line width" slider sets the line width on EVERY layer (the
+  // per-layer "line" control in each layer block changes only that layer).
   uiElements.strokeSlider.addEventListener("input", () => {
+    const v = parseFloat(uiElements.strokeSlider.value);
+    for (const L of layers) if (!L.isDepth) L.lineWidth = v;
     document.querySelector(".stroke-output").textContent =
       uiElements.strokeSlider.value;
+    // Mirror onto every layer's panel line-width control (no full rebuild).
+    document.querySelectorAll(".layer-lw").forEach((el) => (el.value = v));
+    document.querySelectorAll(".layer-lw-num").forEach((el) => {
+      if (document.activeElement !== el) el.value = v;
+    });
   });
 
   // Colour picker: sets the colour of the selected shape (or the colour that
@@ -1510,6 +1538,7 @@ function initializeUI() {
   // Shape controls
   addClickHandler("ui-play", toggleAnimation);
   addClickHandler("ui-subtract", toggleSubtractSelected);
+  initRandomControls();
 
   initBackgroundControls();
   initLayersDepthAndCanvas();
@@ -1576,6 +1605,237 @@ function shiftSelected(dx, dy) {
     j.pos.x += dx;
     j.pos.y += dy;
   }
+}
+
+// --- Random shapes ---
+// Tweakable parameters for the random generator (Random panel):
+//  - weave: 0..1, how deep the boundary dips between pegs (higher = more
+//    interwoven / threads further in toward the pegs).
+//  - detail: harmonic count — higher = more lobes / a more intricate boundary.
+//  - coverage: 0..1, the largest fraction of the layer's pegs a shape may span
+//    (lower = smaller, more local shapes).
+const randomSettings = {
+  weave: 0.6,
+  detail: 4,
+  coverage: 0.7,
+  // "active" = only the selected layer; "all" = every non-depth layer (each keeps
+  // its own colour / line width — only the shape changes).
+  scope: "active",
+  // Colour behaviour for generated shapes (palette = process-ink palette):
+  //  "keep"    — each layer keeps its own colour (only the shape changes);
+  //  "varied"  — a random palette colour per layer, all different;
+  //  "uniform" — one random palette colour applied to every target layer.
+  colourMode: "keep",
+};
+
+// Adds ONE random woven shape per TARGET layer. The scope setting decides the
+// targets: "active" = just the selected layer; "all" = every non-depth layer. In
+// every case each shape keeps its layer's presets — only the SHAPE changes:
+// colour stays the layer's own colour (so a red layer stays red, a blue layer
+// stays blue), line width is the layer's, opacity the active per-shape value.
+// Pressing again first DELETES the random shapes it put on the target layers, so
+// it regenerates from scratch instead of stacking (other layers and any
+// hand-drawn lines are left untouched).
+function addRandomShapePerLayer() {
+  const tension = parseFloat(uiElements.thresholdSlider.value);
+  const targets =
+    randomSettings.scope === "all"
+      ? layers.filter((l) => !l.isDepth)
+      : [getLayer(activeLayerId)].filter((l) => l && !l.isDepth);
+  if (targets.length === 0) return;
+
+  // Capture each target layer's colour BEFORE removing its old shapes, so a
+  // layer whose only colour came from its (about-to-be-replaced) random shape
+  // still keeps that colour.
+  const colourOf = new Map();
+  for (const layer of targets) colourOf.set(layer.id, layerColor(layer));
+
+  // Colour source for this run:
+  //  - "varied": a SHUFFLED palette queue so no two layers get the same colour;
+  //  - "uniform": one random palette colour shared by every target layer;
+  //  - otherwise ("keep"): each layer's own captured colour.
+  const mode = randomSettings.colourMode;
+  let colQueue =
+    mode === "varied" && INK_PALETTE.length ? shuffle(INK_PALETTE.slice()) : null;
+  let colIdx = 0;
+  const uniformCol =
+    mode === "uniform" && INK_PALETTE.length
+      ? hexToHsb(INK_PALETTE[Math.floor(random(INK_PALETTE.length))])
+      : null;
+
+  const targetIds = new Set(targets.map((l) => l.id));
+  for (const f of frames)
+    f.ropes = f.ropes.filter(
+      (r) => !(r.generatedRandom && targetIds.has(r.layerId))
+    );
+  ropes = frames[currentFrameIndex].ropes;
+  selectedRope = null;
+
+  for (const layer of targets) {
+    const pegs = poles.filter(
+      (p) => p.isEnabled && (p.layerId === layer.id || p.layerId == null)
+    );
+    if (pegs.length === 0) continue;
+    const path = randomWovenPath(pegs);
+    if (!path || path.length < 3) continue;
+    const rope = new Rope(
+      ropes.length,
+      path.map((pt) => createVector(pt.x, pt.y)),
+      tension,
+      0.97
+    );
+    if (!rope.joints || rope.joints.length === 0) continue;
+    rope.layerId = layer.id;
+    // Colour per the selected mode; when a palette colour is used the layer
+    // adopts it so its swatch follows.
+    let col;
+    if (uniformCol) {
+      col = uniformCol;
+      layer.color = [...col];
+    } else if (colQueue) {
+      if (colIdx >= colQueue.length) {
+        colQueue = shuffle(INK_PALETTE.slice());
+        colIdx = 0;
+      }
+      col = hexToHsb(colQueue[colIdx++]);
+      layer.color = [...col];
+    } else {
+      col = colourOf.get(layer.id);
+    }
+    rope.color = col ? [...col] : null;
+    rope.opacity = activeOpacity;
+    rope.inverted = interactionState.drawNegative;
+    rope.generatedRandom = true;
+    ropes.push(rope);
+  }
+  commitFrame();
+  saveStateIfCalm();
+  rebuildLayerPanel();
+}
+
+// A random subset (sub-cluster) of pegs: the k pegs nearest a random seed peg,
+// with k random. Different presses wrap a different set of pegs, which is what
+// makes the SETTLED shapes genuinely vary (the shrink-wrap otherwise relaxes any
+// starting shape to a similar wrap of the same pegs).
+function randomPegSubset(pegs) {
+  if (pegs.length <= 3) return pegs.slice();
+  const seed = pegs[Math.floor(random(pegs.length))];
+  const maxK = Math.max(
+    3,
+    Math.round(pegs.length * constrain(randomSettings.coverage, 0.05, 1))
+  );
+  const k = Math.max(3, Math.round(random(3, maxK + 1)));
+  return pegs
+    .slice()
+    .sort(
+      (a, b) =>
+        distSq(seed.pos.x, seed.pos.y, a.pos.x, a.pos.y) -
+        distSq(seed.pos.x, seed.pos.y, b.pos.x, b.pos.y)
+    )
+    .slice(0, k);
+}
+
+// A random closed path that WEAVES through a random sub-cluster of pegs instead
+// of hugging the outer hull. The boundary radius is an irregular profile (sum of
+// a few random harmonics) that dips deep between bulges, so the line threads in
+// toward / between the pegs; the physics then wraps it. The random subset +
+// irregular profile make each shape genuinely different.
+function randomWovenPath(pegs) {
+  const subset = randomPegSubset(pegs);
+  let cx = 0, cy = 0;
+  for (const p of subset) {
+    cx += p.pos.x;
+    cy += p.pos.y;
+  }
+  cx /= subset.length;
+  cy /= subset.length;
+  let maxR = 0;
+  for (const p of subset) {
+    const d = dist(cx, cy, p.pos.x, p.pos.y) + p.radius;
+    if (d > maxR) maxR = d;
+  }
+  maxR = Math.max(30, maxR + 22);
+  // Irregular radius profile: a few random harmonics summed and normalised so the
+  // boundary is organic (not a symmetric star) and varies every time. The
+  // `detail` setting drives how many harmonics (and how high their frequencies),
+  // i.e. how intricate the boundary is.
+  const detail = constrain(Math.round(randomSettings.detail), 1, 8);
+  const K = Math.max(1, detail + Math.round(random(-1, 1)));
+  const harm = [];
+  let ampSum = 0;
+  for (let k = 0; k < K; k++) {
+    const a = random(0.2, 1);
+    harm.push({
+      f: Math.max(1, Math.round(random(1, detail + 2))),
+      a,
+      p: random(0, Math.PI * 2),
+    });
+    ampSum += a;
+  }
+  // `weave` controls how deep the dips reach inward (more weave = deeper dips =
+  // threads further between the pegs).
+  const w = constrain(randomSettings.weave, 0, 1);
+  const baseInner = 0.5 - 0.44 * w; // weave 0 -> 0.5, weave 1 -> ~0.06
+  const innerFrac = constrain(baseInner + random(-0.05, 0.05), 0.04, 0.6);
+  const N = Math.max(48, Math.round(maxR / 3));
+  const pts = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    let m = 0;
+    for (const h of harm) m += h.a * Math.sin(h.f * a + h.p);
+    m = (m / ampSum + 1) / 2; // 0..1
+    const r = maxR * (innerFrac + (1 - innerFrac) * m);
+    pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+  }
+  return pts;
+}
+
+// Wires the Random panel: the three parameter sliders (interweave / complexity /
+// coverage) and the "random" button.
+function initRandomControls() {
+  const bind = (id, outSel, apply, fmtToSlider) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const out = document.querySelector(outSel);
+    if (fmtToSlider != null) el.value = fmtToSlider;
+    if (out) out.textContent = el.value;
+    el.addEventListener("input", () => {
+      apply(parseFloat(el.value));
+      if (out) out.textContent = el.value;
+    });
+  };
+  bind(
+    "rnd-weave-slider",
+    ".rnd-weave-output",
+    (v) => (randomSettings.weave = v / 100),
+    Math.round(randomSettings.weave * 100)
+  );
+  bind(
+    "rnd-detail-slider",
+    ".rnd-detail-output",
+    (v) => (randomSettings.detail = Math.round(v)),
+    randomSettings.detail
+  );
+  bind(
+    "rnd-coverage-slider",
+    ".rnd-coverage-output",
+    (v) => (randomSettings.coverage = v / 100),
+    Math.round(randomSettings.coverage * 100)
+  );
+  const scope = document.getElementById("rnd-scope");
+  if (scope) {
+    scope.value = randomSettings.scope;
+    scope.addEventListener("change", () => (randomSettings.scope = scope.value));
+  }
+  const rndCol = document.getElementById("rnd-colours");
+  if (rndCol) {
+    rndCol.value = randomSettings.colourMode;
+    rndCol.addEventListener(
+      "change",
+      () => (randomSettings.colourMode = rndCol.value)
+    );
+  }
+  addClickHandler("ui-random-shapes", addRandomShapePerLayer);
 }
 
 // --- Depth grids (brightness falloff) ---
@@ -1837,6 +2097,47 @@ function clearPegs() {
   saveState();
 }
 
+// Two pegs are "shown together" (and so must not overlap) when they share a
+// layer — same layerId, or either is a shared/null-layer peg.
+function polesShareLayer(a, b) {
+  return a.layerId == null || b.layerId == null || a.layerId === b.layerId;
+}
+
+// Largest radius `pole` can take WITHOUT overlapping any other peg on its layer:
+// for each neighbour, pole.r + neighbour.r <= distance, i.e. r <= dist - n.r.
+function capPoleRadius(pole, desired) {
+  let cap = poleSettings.maxRadius;
+  for (const other of poles) {
+    if (other === pole || !other.isEnabled || !other.pos) continue;
+    if (!polesShareLayer(pole, other)) continue;
+    const allowed =
+      dist(pole.pos.x, pole.pos.y, other.pos.x, other.pos.y) - other.radius;
+    if (allowed < cap) cap = allowed;
+  }
+  return constrain(
+    desired,
+    poleSettings.minRadius,
+    Math.max(poleSettings.minRadius, cap)
+  );
+}
+
+// Largest UNIFORM radius (all pegs the same size) that keeps same-layer pegs from
+// overlapping: half the smallest distance between any two same-layer pegs.
+function maxUniformPoleRadius() {
+  let minD = poleSettings.maxRadius * 2;
+  for (let i = 0; i < poles.length; i++) {
+    const a = poles[i];
+    if (!a.isEnabled || !a.pos) continue;
+    for (let j = i + 1; j < poles.length; j++) {
+      const b = poles[j];
+      if (!b.isEnabled || !b.pos || !polesShareLayer(a, b)) continue;
+      const d = dist(a.pos.x, a.pos.y, b.pos.x, b.pos.y);
+      if (d < minD) minD = d;
+    }
+  }
+  return minD / 2;
+}
+
 function addPole(x, y, generated) {
   const newPole = new Pole(x, y, gridParams.poleRadius);
   newPole.isEnabled = true;
@@ -1993,6 +2294,8 @@ function pressCircleTool() {
   pole.isEnabled = true;
   pole.id = poles.length;
   poles.push(pole);
+  // Cap the placed circle so it doesn't start out overlapping existing pegs.
+  pole.radius = capPoleRadius(pole, poleSettings.defaultRadius);
   interactionState.newCircle = pole;
   selectedPoles = [pole];
   selectedRope = null;
@@ -2176,8 +2479,9 @@ function mouseDragged() {
   // select), fall through to the select-tool drag logic below.
   if (tool === "circle" && interactionState.newCircle) {
     const c = interactionState.newCircle.pos;
-    interactionState.newCircle.radius = max(
-      poleSettings.minRadius,
+    // Cap so the new circle can't be dragged out over its neighbours.
+    interactionState.newCircle.radius = capPoleRadius(
+      interactionState.newCircle,
       dist(c.x, c.y, mouseX, mouseY)
     );
     textRadius = interactionState.newCircle.radius;
@@ -2518,10 +2822,11 @@ function mouseWheel(event) {
     return false;
   }
 
-  // Otherwise resize the selected circle(s).
+  // Otherwise resize the selected circle(s) — capped so a circle can't grow into
+  // its neighbours on the same layer.
   if (selectedPoles.length > 0 && interactionState.tool !== "pen") {
     for (const pole of selectedPoles) {
-      pole.radius = max(applyGridRadius(pole.radius + step), poleSettings.minRadius);
+      pole.radius = capPoleRadius(pole, applyGridRadius(pole.radius + step));
       if (pole.lastSelected) textRadius = pole.radius;
     }
     return false;
@@ -2552,6 +2857,10 @@ function toggleInteractionMode() {
 // never clipped at the edge.
 const EXPORT_MARGIN = 24;
 
+// Supersample factor for PNG export — the drawing is rendered this many times
+// larger (then capped by a max dimension) for a high-resolution, crisp PNG.
+const EXPORT_SCALE = 4;
+
 // Computes the auto-sized export box for the current drawing: the bounding box of
 // all visible shapes (already padded by half their stroke width) plus a uniform
 // margin. Returns { w, h, offX, offY } where (offX,offY) maps world → buffer.
@@ -2578,6 +2887,7 @@ function paintExport(g, offX, offY) {
     if (typeof g.blendMode === "function") g.blendMode(blendConst(layer.blend));
     for (const rope of ropes) {
       if (rope.layerId !== layer.id) continue;
+      if (!rope.frozen) rope.strokeW = layerLineWidth(layer);
       rope.draw(g, layer.opacity);
     }
     if (typeof g.blendMode === "function") g.blendMode(BLEND);
@@ -2592,22 +2902,40 @@ function paintExport(g, offX, offY) {
 // as on screen; negative cut-outs erase to genuine transparency).
 function exportPNG() {
   const box = exportBox();
-  const g = createGraphics(box.w, box.h);
-  g.pixelDensity(1); // deterministic 1:1 pixels for the compositor blit
+  // Supersample the export to a much higher resolution for a crisp PNG. The
+  // whole drawing is rendered scaled-up into a bigger buffer (vector curves +
+  // stroke widths scale cleanly), capped so the buffer stays sane — the vivid
+  // software compositor keeps a per-pixel accumulator so it gets a tighter cap.
+  const vivid = blendSettings.vivid;
+  const MAX_DIM = vivid ? 2048 : 4096;
+  const scale = Math.max(
+    1,
+    Math.min(EXPORT_SCALE, MAX_DIM / Math.max(box.w, box.h))
+  );
+  const W = Math.max(1, Math.round(box.w * scale));
+  const H = Math.max(1, Math.round(box.h * scale));
+  const g = createGraphics(W, H);
+  g.pixelDensity(1); // deterministic 1:1 pixels (the scale is baked into W/H)
   g.colorMode(HSB, 360, 100, 100, 1.0);
   g.background(...currentColors.bgMain);
-  if (blendSettings.vivid) {
+  if (vivid) {
     // Composite the vivid linear-light blend over the background so the export
     // matches the exact colours on screen.
     paintVivid(g, {
-      w: box.w,
-      h: box.h,
+      w: W,
+      h: H,
       thickness: null,
-      applyTransform: (gg) => gg.translate(box.offX, box.offY),
-      region: { x: 0, y: 0, w: box.w, h: box.h },
+      applyTransform: (gg) => {
+        gg.scale(scale);
+        gg.translate(box.offX, box.offY);
+      },
+      region: { x: 0, y: 0, w: W, h: H },
     });
   } else {
+    g.push();
+    g.scale(scale);
     paintExport(g, box.offX, box.offY);
+    g.pop();
   }
   // Save the offscreen buffer EXPLICITLY (it only ever contains the shapes, never
   // the construction circles/pegs). p5's save(graphics,…) can grab the main
@@ -2736,7 +3064,7 @@ function paintVivid(target, opts) {
     for (const rope of inLayer) {
       const wasSel = rope.selected;
       rope.selected = false;
-      if (!rope.frozen && opts.thickness != null) rope.strokeW = opts.thickness;
+      if (!rope.frozen) rope.strokeW = layerLineWidth(layer);
       rope.draw(vivInk, layer.opacity);
       rope.selected = wasSel;
     }
@@ -3174,7 +3502,12 @@ function initLayersDepthAndCanvas() {
     const out = document.querySelector(".all-diameter-output");
     if (out) out.textContent = allDia.value;
     allDia.addEventListener("input", () => {
-      const r = Math.max(poleSettings.minRadius, parseFloat(allDia.value) / 2);
+      // Cap so growing all circles uniformly never makes same-layer pegs overlap.
+      const r = constrain(
+        parseFloat(allDia.value) / 2,
+        poleSettings.minRadius,
+        Math.max(poleSettings.minRadius, maxUniformPoleRadius())
+      );
       for (const p of poles) p.radius = r;
       textRadius = r;
       if (out) out.textContent = allDia.value;
@@ -3391,6 +3724,23 @@ function layerColor(l) {
     if (r.layerId === l.id && !r.frozen && r.color) return r.color;
   }
   return activeColor || currentColors.textMain;
+}
+
+// The line width every (non-frozen) shape on a layer draws at; falls back to 6
+// for layers from before per-layer width existed.
+function layerLineWidth(l) {
+  return l && typeof l.lineWidth === "number" ? l.lineWidth : 6;
+}
+
+// Mirror the active layer's line width onto the global Style "line width" slider
+// (which edits the active layer), without re-firing its input handler.
+function syncStrokeSliderToActiveLayer() {
+  const L = getLayer(activeLayerId);
+  if (!L || !uiElements.strokeSlider) return;
+  const v = layerLineWidth(L);
+  uiElements.strokeSlider.value = v;
+  const num = document.querySelector('input[data-slider="stroke-slider"]');
+  if (num && document.activeElement !== num) num.value = v;
 }
 
 // Axis-aligned bounding box of the drawn content (rope outlines), expanded by
@@ -3667,6 +4017,44 @@ function rebuildLayerPanel() {
       opRow.appendChild(op);
       opRow.appendChild(opNum);
 
+      // Line-width row: per-layer stroke width (slider + direct numeric entry).
+      const lwRow = document.createElement("div");
+      lwRow.className = "layer-ctrls";
+      const lwLabel = document.createElement("span");
+      lwLabel.className = "layer-sublabel";
+      lwLabel.textContent = "line";
+      const lw = document.createElement("input");
+      lw.type = "range";
+      lw.className = "slider layer-lw";
+      lw.dataset.layer = l.id;
+      lw.min = "0.5";
+      lw.max = "300";
+      lw.step = "0.5";
+      lw.value = layerLineWidth(l);
+      lw.title = "Layer line width";
+      const lwNum = document.createElement("input");
+      lwNum.type = "number";
+      lwNum.className = "num layer-num layer-lw-num";
+      lwNum.dataset.layer = l.id;
+      lwNum.min = "0.5";
+      lwNum.max = "300";
+      lwNum.step = "0.5";
+      lwNum.value = layerLineWidth(l);
+      const setLw = (v) => {
+        v = constrain(v, 0.5, 300);
+        l.lineWidth = v;
+        lw.value = v;
+        lwNum.value = v;
+        if (l.id === activeLayerId) syncStrokeSliderToActiveLayer();
+      };
+      lw.addEventListener("input", () => setLw(parseFloat(lw.value)));
+      lwNum.addEventListener("input", () => {
+        if (lwNum.value !== "") setLw(parseFloat(lwNum.value));
+      });
+      lwRow.appendChild(lwLabel);
+      lwRow.appendChild(lw);
+      lwRow.appendChild(lwNum);
+
       // Blend row: the Normal / Multiply / Screen control lives cleanly inside
       // the layer block, not floating beside it.
       const blendRow = document.createElement("div");
@@ -3702,11 +4090,13 @@ function rebuildLayerPanel() {
 
       row.appendChild(head);
       row.appendChild(opRow);
+      row.appendChild(lwRow);
       row.appendChild(blendRow);
       list.appendChild(row);
     }
   }
   populateShapeLayerSelect();
+  syncStrokeSliderToActiveLayer();
 }
 
 // Fills the Shape panel's layer dropdown and selects the current shape's layer
@@ -3820,6 +4210,7 @@ function serializeProject() {
       blend: l.blend,
       autoBlend: !!l.autoBlend,
       color: l.color ? [...l.color] : null,
+      lineWidth: layerLineWidth(l),
       visible: l.visible,
       isDepth: !!l.isDepth,
     })),
@@ -3916,6 +4307,14 @@ function loadProject(obj) {
       // choice (don't let it get re-picked under the cursor).
       autoBlend: l.autoBlend === true,
       color: Array.isArray(l.color) ? [...l.color] : null,
+      // Older files have no per-layer line width: fall back to the saved global
+      // stroke width so they look the same.
+      lineWidth:
+        typeof l.lineWidth === "number"
+          ? l.lineWidth
+          : obj.settings && typeof obj.settings.strokeW === "number"
+          ? obj.settings.strokeW
+          : 6,
       visible: l.visible !== false,
       isDepth: !!l.isDepth,
     }));
@@ -4016,6 +4415,7 @@ function deepCopyRope(originalRope) {
   copiedRope.opacity = originalRope.opacity != null ? originalRope.opacity : 0.9;
   copiedRope.layerId = originalRope.layerId;
   copiedRope.frozen = !!originalRope.frozen;
+  copiedRope.generatedRandom = !!originalRope.generatedRandom;
   const jointMap = new Map();
   copiedRope.joints = originalRope.joints.map((originalJoint) => {
     const copiedJoint = new SpringJoint(

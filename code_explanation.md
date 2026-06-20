@@ -75,8 +75,14 @@ Two paths:
 - **Scroll wheel** sizes the to‑be‑placed circle (Circle tool) or resizes the
   selected circle(s) (Select tool) — the original behaviour. It never moves or
   scales the artboard.
+- **No‑overlap cap** (`capPoleRadius` / `maxUniformPoleRadius`): every way of
+  changing a circle's size — scroll resize, the contextual `r` field, dragging /
+  placing with the Circle tool, and the all‑circle slider — is capped so a circle
+  can never grow into a neighbouring circle **on the same layer** (`r_a + r_b ≤
+  distance`). A circle with no same‑layer neighbours still grows to the full max.
 - **All‑circle diameter** (`#all-diameter-slider`, Background & grid panel) sets
-  the radius of every circle on the board at once.
+  the radius of every circle on the board at once, capped to half the smallest
+  same‑layer peg spacing so the uniform grid never overlaps.
 
 ### Depth, layering, transparency
 - **Layers** are GLOBAL (shared across boards), z‑ordered by their index in
@@ -220,6 +226,34 @@ re-synced when the cap kicks in).
 
 ## Other features
 
+- **Random** (collapsible **Random** panel, `addRandomShapePerLayer`) — adds ONE
+  random woven shape per target layer. **apply to** chooses the targets: *active
+  layer* (just the selected one) or *all layers* (every non‑depth layer). In every
+  case each shape keeps its layer's presets — **only the shape changes**: the
+  colour stays the layer's own (captured via `layerColor` before the old shape is
+  removed, so a red layer stays red and a blue layer stays blue), the line width
+  is the layer's, the opacity the active per‑shape value — that's the **keep per
+  layer** colour mode. A **colours** dropdown (`randomSettings.colourMode`)
+  switches that off: **random · different** gives each layer a colour from the
+  process‑ink palette (`INK_PALETTE`) handed out from a `shuffle`d queue so no two
+  layers match, and **random · all same** picks one palette colour for every
+  target layer. In either random mode the layer adopts the colour (its swatch
+  follows). The panel also exposes three tweakable parameters (`randomSettings`,
+  wired by `initRandomControls`):
+  - **interweave** — how deep the boundary dips between pegs (higher = threads
+    further in / more concave, the concavities held by the pegs the dips land on).
+  - **complexity** — harmonic count / frequency, i.e. how intricate the boundary.
+  - **coverage** — the largest fraction of the layer's pegs a shape may span
+    (smaller = more local shapes).
+  `randomPegSubset` picks the k‑nearest pegs to a random seed (k bounded by
+  *coverage*) so each press wraps a *different* set of pegs — that, plus the
+  irregular random‑harmonic radius profile in `randomWovenPath`, is what makes
+  the settled shapes genuinely vary (the shrink‑wrap otherwise relaxes any start
+  shape to a similar wrap of the same pegs). The shape keeps the layer's presets
+  — colour (the layer's, else the active ink), line width and opacity. Shapes are
+  tagged `generatedRandom`, so pressing again **deletes this layer's previous
+  random shape and regenerates from scratch** (other layers and hand‑drawn lines
+  untouched).
 - **Background reference image** (`bgImage`, panel "Background") — upload an
   image to trace over; **move/resize** mode (toggle) lets you drag it on the
   canvas and scroll to resize, with optional **snap to grid**; **opacity** and
@@ -238,8 +272,13 @@ re-synced when the cap kicks in).
     `EXPORT_MARGIN`, and `contentBounds` already pads by each rope's half stroke
     width so thick strokes are never clipped.
   - **Colour‑accurate**: `paintExport` redraws layer‑by‑layer honouring blend /
-    opacity / visibility; **PNG additionally uses the vivid `paintVivid`
-    compositor** so the multiply/overprint colours are reproduced exactly.
+    opacity / visibility (default), matching the screen; the vivid `paintVivid`
+    compositor is used only when the vivid toggle is on.
+  - **High‑resolution PNG**: the export is **supersampled** by `EXPORT_SCALE`
+    (4×, capped to a max dimension — 4096 native, 2048 for the vivid compositor's
+    per‑pixel accumulator). The whole drawing is rendered scaled‑up into a bigger
+    buffer (vector curves and stroke widths scale cleanly) and saved via `toBlob`,
+    so the PNG is much crisper than the old 1:1 content‑size render.
 - **Project save/load** — `serializeProject`/`loadProject` write/read a `.json`
   with all boards (circles incl. assignment, ropes incl. uid/points/colour/
   inverted) plus settings.
@@ -280,11 +319,19 @@ delete) plus an opacity row and a **blend** row.
   colour of a shape on it, else the active ink (no longer a shared default) —
   and recolours **every** line on that layer at once when changed; to recolour
   one line, click it and use the Shape colour.
+- **Per‑layer line width** (`layer.lineWidth` / `layerLineWidth`): each layer
+  block has a **"line"** slider+number that changes **only that layer's** width;
+  every non‑frozen shape on the layer draws at it (live and in exports). The
+  global **Style "line width"** slider sets the width on **every layer at once**
+  (and updates each layer's panel control); it shows the active layer's width
+  (`syncStrokeSliderToActiveLayer`, synced on each panel rebuild). New layers seed
+  from the current slider; v1/older projects fall back to the saved global width.
 - **Per‑layer editing scope** (`ropeIsEditable` = on the active layer & not
   frozen): selecting/dragging/reshaping lines and the circle‑tool hit‑tests are
   all restricted to the active layer, so editing one layer never disturbs others.
 - **New‑layer inheritance** (`addLayer`): a new layer starts as an independent
-  **copy of the previously active layer's pegs** (circles + edits); the copies
+  **copy of the previously active layer's pegs** (circles + edits) **and inherits
+  its presets** (opacity, blend + autoBlend, colour, line width); the peg copies
   are plain circles (`generated=false`), so the two layers are fully independent
   afterward (deleting a peg on one never touches the other).
 - **Bottom thumbnail strip** (`renderLayerThumbs` builds the DOM,

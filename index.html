@@ -57,6 +57,58 @@
           </div>
         </section>
 
+        <!-- Random: generate a woven shape on the active layer, with tweakable
+             randomness parameters -->
+        <details class="panel collapsible">
+          <summary class="panel-head">
+            <span class="panel-label">Random</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <p class="panel-note">Woven shapes from a random subset of pegs; each
+              layer keeps its own colour / line width — only the shape changes.</p>
+            <label class="toggle-row">
+              <span>apply to</span>
+              <select id="rnd-scope" class="select">
+                <option value="active">active layer</option>
+                <option value="all">all layers</option>
+              </select>
+            </label>
+            <label class="toggle-row">
+              <span>colours</span>
+              <select id="rnd-colours" class="select">
+                <option value="keep">keep per layer</option>
+                <option value="varied">random · different</option>
+                <option value="uniform">random · all same</option>
+              </select>
+            </label>
+            <div class="slider-row">
+              <output class="slider-output"><p>interweave:</p></output>
+              <input type="range" min="0" max="100" step="1" value="60"
+                id="rnd-weave-slider" class="slider" />
+              <input type="number" class="num rnd-weave-output"
+                data-slider="rnd-weave-slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output"><p>complexity:</p></output>
+              <input type="range" min="1" max="8" step="1" value="4"
+                id="rnd-detail-slider" class="slider" />
+              <input type="number" class="num rnd-detail-output"
+                data-slider="rnd-detail-slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output"><p>coverage:</p></output>
+              <input type="range" min="10" max="100" step="1" value="70"
+                id="rnd-coverage-slider" class="slider" />
+              <input type="number" class="num rnd-coverage-output"
+                data-slider="rnd-coverage-slider" />
+            </div>
+            <button id="ui-random-shapes" type="button" class="btn btn-primary btn-wide">
+              random
+            </button>
+          </div>
+        </details>
+
         <!-- Layers: z-ordered, reorderable, per-layer opacity + blend mode -->
         <details class="panel collapsible" open>
           <summary class="panel-head">
