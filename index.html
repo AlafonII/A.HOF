@@ -34,6 +34,25 @@
           <p class="byline">free-form construction · by AXLN</p>
         </header>
 
+        <!-- Select / edit: current tool + selection status (collapsible). Kept at
+             the top of the menu as a dropdown. -->
+        <details class="panel collapsible">
+          <summary class="panel-head">
+            <span class="panel-label">Select / edit</span>
+            <span class="caret">▾</span>
+          </summary>
+          <div class="panel-body">
+            <p id="textSelectedMode" class="mode-label"></p>
+            <p id="textSelectedWireframe" class="info"></p>
+            <p id="textSelectedSnap"></p>
+            <p id="textSelectedStatus"></p>
+            <p id="textSelectedInfo" class="info"></p>
+            <p id="textSelectedPole"></p>
+            <p id="textSelectedMeta" class="meta"></p>
+            <p class="hint">(v) select · (c) circle · (p) trace line</p>
+          </div>
+        </details>
+
         <!-- Shape (contextual to the current selection) — the controls you reach
              for most, kept open. Deeper settings live in the panels below. -->
         <section class="panel">
@@ -316,18 +335,6 @@
           </div>
         </details>
 
-        <!-- Status / help -->
-        <section class="panel status">
-          <p id="textSelectedMode" class="mode-label"></p>
-          <p id="textSelectedWireframe" class="info"></p>
-          <p id="textSelectedSnap"></p>
-          <p id="textSelectedStatus"></p>
-          <p id="textSelectedInfo" class="info"></p>
-          <p id="textSelectedPole"></p>
-          <p id="textSelectedMeta" class="meta"></p>
-          <p class="hint">(v) select · (c) circle · (p) trace line</p>
-        </section>
-
         <!-- Actions -->
         <section class="panel">
           <div class="button-group">
@@ -399,7 +406,7 @@
         <div class="toolbar" id="toolbar">
           <button
             type="button"
-            class="tool-btn active"
+            class="tool-btn"
             data-tool="select"
             data-tip="Select &amp; edit — move circles, drag line points  (V)"
           >
@@ -429,7 +436,7 @@
           </button>
           <button
             type="button"
-            class="tool-btn"
+            class="tool-btn active"
             data-tool="pen"
             data-tip="Trace line — drag to draw a path that shrink-wraps  (P)"
           >

@@ -412,7 +412,7 @@ function setup() {
   saveState(); // Save the starting stage
 
   rebuildFrameStrip();
-  setTool("select");
+  setTool("pen");
 
   screenBoundsRect = { xMin: 0, xMax: width, yMin: 0, yMax: height };
   trashcan = { r: 150 };
@@ -651,12 +651,10 @@ function contextHTML() {
       '<span class="ctx-chip">drag its points to edit · (n) negative · (b) boost</span>'
     );
   }
-  const tips = {
-    select: "Select — click a circle or a line point to edit it",
-    circle: "Circle — click to place, drag out to set the radius",
-    pen: "Trace — drag to draw a line that shrink-wraps around the circles",
-  };
-  return '<span class="ctx-chip">' + (tips[interactionState.tool] || "") + "</span>";
+  // No tool shows a hint chip — the top-left bar stays empty (and hidden) when a
+  // tool is selected with nothing on the canvas selected, so only real selection
+  // controls ever appear there. (The Export button lives separately, top-right.)
+  return "";
 }
 
 function wireContextInputs() {
