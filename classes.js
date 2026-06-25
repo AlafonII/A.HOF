@@ -228,42 +228,47 @@ class Rope {
     let shapeColor = this.color || currentColors.guide;
 
     if (currentRenderMode === "wireframe") {
-      // Alpha is 0..1 here (colorMode max alpha is 1.0 on both the main canvas
-      // and the SVG buffer), so it must NOT be scaled to 0-255 or it clamps to
-      // fully opaque and translucency is lost.
-      g.stroke(...shapeColor, alpha);
-      g.strokeWeight(this.strokeW);
-      g.noFill();
-
-      if (this.joints.length === 1) {
-        g.ellipse(
-          this.joints[0].pos.x,
-          this.joints[0].pos.y,
-          this.strokeW,
-          this.strokeW
-        );
-      } else if (this.joints.length === 2) {
-        g.line(
-          this.joints[0].pos.x,
-          this.joints[0].pos.y,
-          this.joints[1].pos.x,
-          this.joints[1].pos.y
-        );
+      if (g.drawingContext) g.drawingContext.setLineDash([]);
+      const striped =
+        typeof stripeSettings !== "undefined" && stripeSettings.enabled;
+      if (striped && this.joints.length >= 3) {
+        // Striped line: the outline drawn as parallel sub-stripes that run ALONG
+        // the line (offset across the line width), not perpendicular dashes.
+        this.drawStripedOutline(g, shapeColor, alpha);
       } else {
-        g.beginShape();
-        g.curveVertex(
-          this.joints[this.joints.length - 1].pos.x,
-          this.joints[this.joints.length - 1].pos.y
-        );
-        for (let joint of this.joints) {
-          g.curveVertex(joint.pos.x, joint.pos.y);
-          // if (renderDots || true) {
-          //     g.ellipse(joint.pos.x, joint.pos.y, 2, 2)
-          // }
+        // Alpha is 0..1 here (colorMode max alpha is 1.0 on both the main canvas
+        // and the SVG buffer), so it must NOT be scaled to 0-255 or it clamps to
+        // fully opaque and translucency is lost.
+        g.stroke(...shapeColor, alpha);
+        g.strokeWeight(this.strokeW);
+        g.noFill();
+        if (this.joints.length === 1) {
+          g.ellipse(
+            this.joints[0].pos.x,
+            this.joints[0].pos.y,
+            this.strokeW,
+            this.strokeW
+          );
+        } else if (this.joints.length === 2) {
+          g.line(
+            this.joints[0].pos.x,
+            this.joints[0].pos.y,
+            this.joints[1].pos.x,
+            this.joints[1].pos.y
+          );
+        } else {
+          g.beginShape();
+          g.curveVertex(
+            this.joints[this.joints.length - 1].pos.x,
+            this.joints[this.joints.length - 1].pos.y
+          );
+          for (let joint of this.joints) {
+            g.curveVertex(joint.pos.x, joint.pos.y);
+          }
+          g.curveVertex(this.joints[0].pos.x, this.joints[0].pos.y);
+          g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
+          g.endShape();
         }
-        g.curveVertex(this.joints[0].pos.x, this.joints[0].pos.y);
-        g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
-        g.endShape();
       }
     } else {
       // 'fill' mode — a clean, solid (translucent) shape with NO visible
@@ -340,6 +345,57 @@ class Rope {
       g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
       g.endShape(CLOSE);
     }
+  }
+
+  // Draws the wireframe outline as several thin parallel "rails" that run ALONG
+  // the line: copies of the outline offset across the line width by ± multiples
+  // of (stripe + gap). Use a thick line width to fit more rails.
+  drawStripedOutline(g, shapeColor, alpha) {
+    const js = this.joints;
+    const m = js.length;
+    const W = Math.max(this.strokeW, 1); // total band = the line width
+    const sw = Math.max(0.5, stripeSettings.width);
+    const gap = Math.max(0, stripeSettings.gap);
+    const period = Math.max(0.5, sw + gap);
+    if (g.drawingContext) g.drawingContext.setLineDash([]);
+    g.noFill();
+    g.stroke(...shapeColor, alpha);
+    g.strokeWeight(sw);
+
+    // Unit normal at joint i (perpendicular to the local tangent next-prev).
+    const normal = (i) => {
+      const a = js[(i - 1 + m) % m].pos;
+      const c = js[(i + 1) % m].pos;
+      const tx = c.x - a.x;
+      const ty = c.y - a.y;
+      const L = Math.hypot(tx, ty) || 1;
+      return { x: -ty / L, y: tx / L };
+    };
+    // Draw the outline offset perpendicular by `d`.
+    const drawAt = (d) => {
+      const P = (i) => {
+        const n = normal(i);
+        return [js[i].pos.x + n.x * d, js[i].pos.y + n.y * d];
+      };
+      g.beginShape();
+      let p = P(m - 1);
+      g.curveVertex(p[0], p[1]);
+      for (let i = 0; i < m; i++) {
+        p = P(i);
+        g.curveVertex(p[0], p[1]);
+      }
+      p = P(0);
+      g.curveVertex(p[0], p[1]);
+      p = P(1);
+      g.curveVertex(p[0], p[1]);
+      g.endShape();
+    };
+
+    // Spread the rails across the band [-W/2, W/2], centred.
+    const half = Math.max(0, W / 2 - sw / 2);
+    const n = Math.floor((2 * half) / period); // extra rails beyond the centre one
+    const start = -(n * period) / 2;
+    for (let k = 0; k <= n; k++) drawAt(start + k * period);
   }
 
   /**

@@ -90,7 +90,7 @@ function makeLayer(name) {
     lineWidth:
       uiElements && uiElements.strokeSlider
         ? parseFloat(uiElements.strokeSlider.value)
-        : 6,
+        : 10,
     visible: true,
   };
 }
@@ -276,7 +276,17 @@ const interactionState = {
 
 const renderState = {
   ropeRenderModes: ["wireframe", "fill"],
-  currentRopeRenderModeIndex: 1,
+  // Default to wireframe: drawn lines start as wireframe outlines (toggle with w).
+  currentRopeRenderModeIndex: 0,
+};
+
+// Striped line (Style panel): when enabled, the WIREFRAME outline is dashed —
+// width = dash (stripe) length, gap = space between dashes. Only affects
+// wireframe mode (press w); the solid fill is unchanged.
+const stripeSettings = {
+  enabled: false,
+  width: 8,
+  gap: 8,
 };
 
 // --- Animation State ---
@@ -316,6 +326,9 @@ const uiElements = {
 
 let screenBoundsRect;
 let trashcan;
+// The actual <canvas> DOM element (set in setup). Used to ignore mouse presses
+// that land on a floating UI control (toolbar, top bar) rather than the artboard.
+let mainCanvasEl = null;
 let textRadius = 0;
 const gridParams = {};
 
@@ -368,6 +381,9 @@ function setup() {
   const container = document.getElementById("canvas");
   let p5canvas = createCanvas(container.offsetWidth, container.offsetHeight);
   p5canvas.parent(container);
+  // Remember the actual <canvas> DOM node so input handlers can tell a click on
+  // the artboard apart from a click on a floating UI control over it.
+  mainCanvasEl = p5canvas.elt;
 
   sketchDimensions.width = width;
   sketchDimensions.height = height;
@@ -382,15 +398,19 @@ function setup() {
 
   initializeUI();
 
-  // Start with a single empty board — a blank canvas you can just start drawing
-  // on (place circles, trace lines). The peg grid is opt-in.
+  // Start on a single board pre-filled with a 5×5 peg grid, so the website lands
+  // on a ready-to-use pegboard rather than a blank canvas.
   frames = [createFrame()];
   currentFrameIndex = 0;
   poles = frames[0].poles;
   ropes = frames[0].ropes;
-  saveState(); // Save empty stage
 
   calculateGridParameters(2);
+  gridSettings.rows = 5;
+  gridSettings.cols = 5;
+  resetGrid(); // lay down the default 5×5 pegboard
+  saveState(); // Save the starting stage
+
   rebuildFrameStrip();
   setTool("select");
 
@@ -421,6 +441,13 @@ function fitCanvasToContainer() {
   sketchDimensions.height = height;
   screenBoundsRect = { xMin: 0, xMax: width, yMin: 0, yMax: height };
   if (uiElements.offsetSlider) calculateGridParameters(2);
+  // The container can still be settling when setup() lays down the default peg
+  // grid, so re-fit a live generated grid to the final canvas size. Guarded by
+  // hasActiveGeneratedGrid so it never disturbs a hand-built board.
+  if (typeof hasActiveGeneratedGrid === "function" && hasActiveGeneratedGrid()) {
+    fitPegSpacingToCanvas();
+    initializePoles();
+  }
 }
 
 function windowResized() {
@@ -543,6 +570,40 @@ function angleBetween(a, b) {
   return deg;
 }
 
+// Illustrator-style alignment chips shown when 2+ circles are selected.
+function alignButtonsHTML() {
+  return (
+    '<span class="ctx-chip ctx-align">' +
+    '<label>align</label>' +
+    '<button type="button" class="ctx-btn" id="ctx-align-h" title="Align horizontally (same row)">⬌</button>' +
+    '<button type="button" class="ctx-btn" id="ctx-align-v" title="Align vertically (same column)">⬍</button>' +
+    '<button type="button" class="ctx-btn" id="ctx-align-c" title="Centre on each other">＋</button>' +
+    "</span>"
+  );
+}
+
+// Aligns the selected circles. mode:
+//  "h" -> share a horizontal line (common y = average y)
+//  "v" -> share a vertical line   (common x = average x)
+//  "c" -> stack on a common centre (both x and y = average)
+function alignSelectedPoles(mode) {
+  const ps = selectedPoles.filter((p) => p && p.pos);
+  if (ps.length < 2) return;
+  let cx = 0;
+  let cy = 0;
+  for (const p of ps) {
+    cx += p.pos.x;
+    cy += p.pos.y;
+  }
+  cx /= ps.length;
+  cy /= ps.length;
+  for (const p of ps) {
+    if (mode === "h" || mode === "c") p.pos.y = cy;
+    if (mode === "v" || mode === "c") p.pos.x = cx;
+  }
+  saveState();
+}
+
 function contextHTML() {
   if (selectedPoles.length === 1) {
     const p = selectedPoles[0];
@@ -558,10 +619,7 @@ function contextHTML() {
       '"></span>' +
       '<span class="ctx-chip"><label>y</label><input class="ctx-input" id="ctx-y" type="number" step="1" value="' +
       round(p.pos.y) +
-      '"></span>' +
-      '<span class="ctx-chip"><label>snap</label><input id="ctx-snap" type="checkbox"' +
-      (interactionState.showGrid ? " checked" : "") +
-      "></span>";
+      '"></span>';
     return html;
   }
   if (selectedPoles.length === 2) {
@@ -575,7 +633,7 @@ function contextHTML() {
       '<span class="ctx-chip"><label>dist</label><input class="ctx-input" id="ctx-dist" type="number" min="0" step="1" value="' +
       round(dist(a.x, a.y, b.x, b.y)) +
       '"></span>' +
-      '<span class="ctx-chip ctx-hint">angle &amp; gap from 1st to 2nd</span>'
+      alignButtonsHTML()
     );
   }
   if (selectedPoles.length > 1) {
@@ -583,7 +641,8 @@ function contextHTML() {
       '<span class="ctx-chip ctx-title">' +
       selectedPoles.length +
       " circles</span>" +
-      '<span class="ctx-chip">scroll to resize · drag to move</span>'
+      alignButtonsHTML() +
+      '<span class="ctx-chip ctx-hint">scroll to resize · drag to move</span>'
     );
   }
   if (selectedRope) {
@@ -629,10 +688,13 @@ function wireContextInputs() {
       saveState();
     });
 
-  // Per-circle snap toggle mirrors the global grid/snap state.
-  const snap = document.getElementById("ctx-snap");
-  if (snap)
-    snap.addEventListener("change", () => toggleGrid(snap.checked));
+  // Alignment chips (2+ circles): line them up like Illustrator.
+  const alignH = document.getElementById("ctx-align-h");
+  const alignV = document.getElementById("ctx-align-v");
+  const alignC = document.getElementById("ctx-align-c");
+  if (alignH) alignH.addEventListener("click", () => alignSelectedPoles("h"));
+  if (alignV) alignV.addEventListener("click", () => alignSelectedPoles("v"));
+  if (alignC) alignC.addEventListener("click", () => alignSelectedPoles("c"));
 
   // Two-circle angle / distance: reposition the 2nd circle relative to the 1st.
   const angle = document.getElementById("ctx-angle");
@@ -667,9 +729,6 @@ function refreshContextValues() {
     setFieldIfBlurred("ctx-r", round(p.radius));
     setFieldIfBlurred("ctx-x", round(p.pos.x));
     setFieldIfBlurred("ctx-y", round(p.pos.y));
-    const snap = document.getElementById("ctx-snap");
-    if (snap && document.activeElement !== snap)
-      snap.checked = interactionState.showGrid;
   } else if (selectedPoles.length === 2) {
     const a = selectedPoles[0].pos;
     const b = selectedPoles[1].pos;
@@ -1537,11 +1596,11 @@ function initializeUI() {
 
   // Shape controls
   addClickHandler("ui-play", toggleAnimation);
-  addClickHandler("ui-subtract", toggleSubtractSelected);
   initRandomControls();
 
   initBackgroundControls();
   initLayersDepthAndCanvas();
+  initStripeControls();
   initToolsAndExport();
   initTooltips();
 
@@ -1559,6 +1618,28 @@ function initializeUI() {
 function addClickHandler(id, fn) {
   const el = document.getElementById(id);
   if (el) el.addEventListener("click", fn);
+}
+
+// Wires the Style panel's striped-fill controls (toggle + width / gap / angle).
+function initStripeControls() {
+  const tog = document.getElementById("stripe-toggle");
+  if (tog) {
+    tog.checked = stripeSettings.enabled;
+    tog.addEventListener("change", () => (stripeSettings.enabled = tog.checked));
+  }
+  const bind = (id, outSel, apply, init) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const out = document.querySelector(outSel);
+    if (init != null) el.value = init;
+    if (out) out.textContent = el.value;
+    el.addEventListener("input", () => {
+      apply(parseFloat(el.value));
+      if (out) out.textContent = el.value;
+    });
+  };
+  bind("stripe-width-slider", ".stripe-width-output", (v) => (stripeSettings.width = v), stripeSettings.width);
+  bind("stripe-gap-slider", ".stripe-gap-output", (v) => (stripeSettings.gap = v), stripeSettings.gap);
 }
 
 function updateSliderOutputs() {
@@ -1755,39 +1836,75 @@ function randomWovenPath(pegs) {
     if (d > maxR) maxR = d;
   }
   maxR = Math.max(30, maxR + 22);
-  // Irregular radius profile: a few random harmonics summed and normalised so the
-  // boundary is organic (not a symmetric star) and varies every time. The
-  // `detail` setting drives how many harmonics (and how high their frequencies),
-  // i.e. how intricate the boundary is.
-  const detail = constrain(Math.round(randomSettings.detail), 1, 8);
-  const K = Math.max(1, detail + Math.round(random(-1, 1)));
-  const harm = [];
-  let ampSum = 0;
-  for (let k = 0; k < K; k++) {
-    const a = random(0.2, 1);
-    harm.push({
-      f: Math.max(1, Math.round(random(1, detail + 2))),
-      a,
-      p: random(0, Math.PI * 2),
-    });
-    ampSum += a;
-  }
-  // `weave` controls how deep the dips reach inward (more weave = deeper dips =
-  // threads further between the pegs).
   const w = constrain(randomSettings.weave, 0, 1);
-  const baseInner = 0.5 - 0.44 * w; // weave 0 -> 0.5, weave 1 -> ~0.06
-  const innerFrac = constrain(baseInner + random(-0.05, 0.05), 0.04, 0.6);
-  const N = Math.max(48, Math.round(maxR / 3));
+  const margin = 9;
+
+  // Decide per peg whether the boundary BULGES around it (wrapped — peg inside the
+  // loop) or DIPS inside it (a "pocket" — peg sits just outside the loop and its
+  // outward push holds the dent). Interweave controls how many pockets there are:
+  // sorted by angle, we make alternate pegs pockets with probability `w`, so at
+  // 100% the boundary alternates wrap/pocket around every peg — a deep gear that
+  // threads in and out between all of them. At 0% nothing is a pocket (round blob).
+  const anchors = subset
+    .map((p) => ({
+      ang: Math.atan2(p.pos.y - cy, p.pos.x - cx),
+      d: dist(cx, cy, p.pos.x, p.pos.y),
+      r: p.radius,
+    }))
+    .sort((a, b) => a.ang - b.ang);
+  let pockets = 0;
+  anchors.forEach((an, i) => {
+    // Alternate pegs become pockets (with probability `w`), so more interweave =
+    // more, evenly-spread pockets = more distinct threads (not a few merged dents).
+    const pocket = i % 2 === 1 && random() < w;
+    if (pocket) {
+      // A slit cutting in toward this peg (it sits outside the loop; its push
+      // holds the slit). Interior pegs make deep threads; edge pegs shallow ones.
+      an.rad = Math.max(8, an.d - an.r - margin);
+      pockets++;
+    } else {
+      // Wrapped pegs sit INSIDE the loop, so the boundary rides near the outer
+      // extent here (interior wrapped pegs must not pull it inward, or threads
+      // disappear). Slight jitter keeps it organic.
+      an.rad = maxR * random(0.9, 1.0);
+    }
+  });
+  // No pockets => a gentle round-ish blob so weave 0 isn't a spiky polygon.
+  if (pockets === 0) {
+    for (const an of anchors) an.rad = maxR * random(0.82, 1);
+  }
+
+  // Sample the boundary by interpolating the per-peg radii around the circle.
+  const N = Math.max(80, anchors.length * 8, Math.round(maxR / 3));
   const pts = [];
   for (let i = 0; i < N; i++) {
-    const a = (i / N) * Math.PI * 2;
-    let m = 0;
-    for (const h of harm) m += h.a * Math.sin(h.f * a + h.p);
-    m = (m / ampSum + 1) / 2; // 0..1
-    const r = maxR * (innerFrac + (1 - innerFrac) * m);
-    pts.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r });
+    const a = -Math.PI + (i / N) * Math.PI * 2;
+    pts.push({
+      x: cx + Math.cos(a) * radiusAtAngle(anchors, a),
+      y: cy + Math.sin(a) * radiusAtAngle(anchors, a),
+    });
   }
   return pts;
+}
+
+// Smoothly interpolates an anchor radius (`an.rad` at angle `an.ang`) to an
+// arbitrary angle, wrapping around the full circle. Anchors must be sorted by
+// angle ascending.
+function radiusAtAngle(anchors, a) {
+  const n = anchors.length;
+  if (n === 0) return 0;
+  if (n === 1) return anchors[0].rad;
+  // Find the anchor just before `a` (cyclic) and the one just after.
+  let loi = n - 1;
+  for (let k = 0; k < n; k++) if (anchors[k].ang <= a) loi = k;
+  const hii = (loi + 1) % n;
+  let aLo = anchors[loi].ang;
+  let aHi = anchors[hii].ang;
+  if (aHi <= aLo) aHi += Math.PI * 2;
+  let aa = a < aLo ? a + Math.PI * 2 : a;
+  let t = (aa - aLo) / (aHi - aLo || 1);
+  t = t * t * (3 - 2 * t); // smoothstep
+  return anchors[loi].rad + (anchors[hii].rad - anchors[loi].rad) * t;
 }
 
 // Wires the Random panel: the three parameter sliders (interweave / complexity /
@@ -2057,8 +2174,8 @@ function resetGrid() {
 // (and its circles) shrink proportionally as you add rows/columns and never run
 // off-screen or touch the edges.
 function fitPegSpacing() {
-  const pad = 0.075; // base margin fraction the original grid used
-  const fill = 0.92; // extra breathing room so the board doesn't touch the sides
+  const pad = 0.06; // small outer margin so the board fills more of the canvas
+  const fill = 0.99; // breathing room so the board doesn't quite touch the sides
   const usableW = width * (1 - 2 * pad) * fill;
   const usableH = height * (1 - 2 * pad) * fill;
   // The board's full extent includes the outer pegs' radii (radius = 0.375 ×
@@ -2209,10 +2326,15 @@ function refreshPegGridLive() {
 
 // --- Event Handlers ---
 
-function mousePressed() {
+function mousePressed(event) {
   if (animation.playing) return;
   if (mouseButton !== LEFT) return;
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
+  // Ignore presses on the floating UI (tool palette, top bar, export panel) that
+  // overlap the canvas — otherwise the Circle tool drops a peg behind a button
+  // when you click it, and the tool stays "active" over non-artboard chrome.
+  if (event && event.target && mainCanvasEl && event.target !== mainCanvasEl)
+    return;
 
   // Background-edit mode: drag the reference image instead of using a tool.
   if (interactionState.bgEditMode && bgImage.visible) {
@@ -3296,7 +3418,6 @@ function initTooltips() {
   const TIPS = {
     "color-picker": "Colour for the selected shape (or new shapes)",
     "draw-negative-toggle": "Draw new shapes as cut-outs (negative space)",
-    "ui-subtract": "Flip the selected line between solid and cut-out  (n)",
     "threshold-slider": "Tension — how tightly lines shrink-wrap the circles",
     "stroke-slider": "Line width of the shapes",
     "grid-toggle": "Show the reference grid and snap to it  (g)",
@@ -3583,33 +3704,9 @@ const INK_PALETTE = [
 ];
 
 function initBlendControls() {
-  const vivid = document.getElementById("vivid-toggle");
-  if (vivid) {
-    vivid.checked = blendSettings.vivid;
-    vivid.addEventListener("change", () => {
-      blendSettings.vivid = vivid.checked;
-    });
-  }
-  const ink = document.getElementById("ink-strength-slider");
-  if (ink) {
-    ink.value = Math.round(blendSettings.inkStrength * 100);
-    const out = document.querySelector(".ink-strength-output");
-    if (out) out.textContent = ink.value;
-    ink.addEventListener("input", () => {
-      blendSettings.inkStrength = parseFloat(ink.value) / 100;
-      if (out) out.textContent = ink.value;
-    });
-  }
-  const floor = document.getElementById("shadow-floor-slider");
-  if (floor) {
-    floor.value = Math.round(blendSettings.shadowFloor * 100);
-    const out = document.querySelector(".shadow-floor-output");
-    if (out) out.textContent = floor.value;
-    floor.addEventListener("input", () => {
-      blendSettings.shadowFloor = parseFloat(floor.value) / 100;
-      if (out) out.textContent = floor.value;
-    });
-  }
+  // The vivid-blend / ink-strength / shadow-lift controls were removed (too
+  // fiddly); blendSettings keeps its defaults so the PNG export matches the
+  // on-screen colours. Only the overlap-colour palette remains.
   const pal = document.getElementById("ink-palette");
   if (pal) {
     pal.innerHTML = "";

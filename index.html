@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Don't let the browser serve a stale cached page/scripts during dev. -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <title>A.HOF — by AXLN</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,9 +17,11 @@
   </head>
 
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.0/lib/p5.js"></script>
-  <script src="utility.js" is:inline></script>
-  <script src="classes.js" is:inline></script>
-  <script src="main.js" is:inline></script>
+  <!-- ?v= cache-buster: bump when the JS changes so a reload never serves a
+       stale cached copy (e.g. an old classes.js without the latest features). -->
+  <script src="utility.js?v=20250620c" is:inline></script>
+  <script src="classes.js?v=20250620c" is:inline></script>
+  <script src="main.js?v=20250620c" is:inline></script>
   <script src="https://unpkg.com/p5.js-svg@1.6.0"></script>
   <body>
     <main class="layout">
@@ -50,11 +56,6 @@
             <span>draw negative (cut-out)</span>
             <input type="checkbox" id="draw-negative-toggle" />
           </label>
-          <div class="button-group">
-            <button id="ui-subtract" type="button" class="btn">
-              negative (n)
-            </button>
-          </div>
         </section>
 
         <!-- Random: generate a woven shape on the active layer, with tweakable
@@ -110,7 +111,7 @@
         </details>
 
         <!-- Layers: z-ordered, reorderable, per-layer opacity + blend mode -->
-        <details class="panel collapsible" open>
+        <details class="panel collapsible">
           <summary class="panel-head">
             <span class="panel-label">Layers</span>
             <span class="caret">▾</span>
@@ -234,42 +235,44 @@
             </div>
             <div class="slider-row">
               <output class="slider-output"><p>line width:</p></output>
-              <input type="range" min="0.1" max="300" step="0.1" value="6"
+              <input type="range" min="0.1" max="300" step="0.1" value="10"
                 id="stroke-slider" class="slider" />
               <input type="number" class="num stroke-output"
                 data-slider="stroke-slider" />
             </div>
+            <label class="toggle-row">
+              <span>striped line (wireframe)</span>
+              <input type="checkbox" id="stripe-toggle" />
+            </label>
+            <p class="panel-note">Splits the line into parallel stripes running
+              along it, in wireframe mode (press w). Use a thicker line width to
+              fit more stripes.</p>
+            <div class="slider-row">
+              <output class="slider-output"><p>stripe width:</p></output>
+              <input type="range" min="0.5" max="80" step="0.5" value="8"
+                id="stripe-width-slider" class="slider" />
+              <input type="number" class="num stripe-width-output"
+                data-slider="stripe-width-slider" />
+            </div>
+            <div class="slider-row">
+              <output class="slider-output"><p>gap width:</p></output>
+              <input type="range" min="0.5" max="80" step="0.5" value="8"
+                id="stripe-gap-slider" class="slider" />
+              <input type="number" class="num stripe-gap-output"
+                data-slider="stripe-gap-slider" />
+            </div>
           </div>
         </details>
 
-        <!-- Colour blending: vivid linear-light overprint (screenprint/Riso) -->
-        <details class="panel collapsible" open>
+        <!-- Colour blending: a palette of inks that stay bright where shapes overlap -->
+        <details class="panel collapsible">
           <summary class="panel-head">
             <span class="panel-label">Colour blending</span>
             <span class="caret">▾</span>
           </summary>
           <div class="panel-body">
-            <p class="panel-note">Off: the PNG export matches the on-screen colours
-              exactly. On: a brighter gamma-correct linear overprint for the PNG.</p>
-            <label class="toggle-row">
-              <span>vivid blend (linear light)</span>
-              <input type="checkbox" id="vivid-toggle" />
-            </label>
-            <div class="slider-row">
-              <output class="slider-output"><p>ink strength:</p></output>
-              <input type="range" min="20" max="100" step="1" value="85"
-                id="ink-strength-slider" class="slider" />
-              <input type="number" class="num ink-strength-output"
-                data-slider="ink-strength-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>shadow lift:</p></output>
-              <input type="range" min="0" max="40" step="1" value="5"
-                id="shadow-floor-slider" class="slider" />
-              <input type="number" class="num shadow-floor-output"
-                data-slider="shadow-floor-slider" />
-            </div>
-            <p class="panel-note">Process inks — overlaps stay bright (click to use):</p>
+            <p class="panel-note">These are the best overlap colours — they stay
+              bright where shapes cross. Click one to use it.</p>
             <div id="ink-palette" class="ink-palette"></div>
           </div>
         </details>

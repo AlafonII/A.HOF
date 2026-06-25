@@ -114,6 +114,15 @@ Two paths:
   blob with **no outline**; the dashed stroke is reserved purely for the
   selection indicator (drawn as a separate overlay pass in vivid mode). Wireframe
   mode strokes the outline at the (max 300) line width.
+- **Striped line** (`stripeSettings`, Style panel + `Rope.drawStripedOutline`):
+  when "striped line" is on, the **wireframe** outline is drawn as several thin
+  parallel "rails" running ALONG the line — copies of the outline offset across
+  the line width (by ± multiples of stripe+gap, along each joint's normal), each
+  stroked at the stripe width. So the stripes run lengthwise, not as perpendicular
+  dashes; use a thicker **line width** to fit more rails. Controls: **stripe
+  width** (rail thickness), **gap width**. Only affects wireframe mode (press
+  `w`); the solid fill is unchanged. (`index.html` also carries no‑cache meta tags
+  + `?v=` script versions so reloads don't serve a stale `classes.js`.)
 
 ### Vivid linear‑light blending (`paintVivid`)
 Canvas/SVG `multiply` composites in gamma‑encoded sRGB, which **darkens and
@@ -240,8 +249,12 @@ re-synced when the cap kicks in).
   target layer. In either random mode the layer adopts the colour (its swatch
   follows). The panel also exposes three tweakable parameters (`randomSettings`,
   wired by `initRandomControls`):
-  - **interweave** — how deep the boundary dips between pegs (higher = threads
-    further in / more concave, the concavities held by the pegs the dips land on).
+  - **interweave** — how much the line threads between the pegs. The generator
+    sorts the subset's pegs by angle and makes **alternate** pegs "pockets" (with
+    probability = interweave): a pocket peg sits just OUTSIDE the loop so its
+    outward push holds a slit cutting in toward it, while wrapped pegs ride the
+    outer extent (`randomWovenPath` / `radiusAtAngle`). So 0% is a clean blob and
+    100% is a deep gear that weaves in and out between many pegs.
   - **complexity** — harmonic count / frequency, i.e. how intricate the boundary.
   - **coverage** — the largest fraction of the layer's pegs a shape may span
     (smaller = more local shapes).

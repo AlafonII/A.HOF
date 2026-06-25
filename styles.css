@@ -823,6 +823,33 @@ input[type="color"] {
   padding-left: 2px;
 }
 
+/* Alignment chip (Illustrator-style) shown for 2+ selected circles. */
+.ctx-chip.ctx-align {
+  gap: 4px;
+}
+
+.ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.ctx-btn:hover {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
 .ctx-unit {
   color: var(--muted);
   margin-left: -2px;
