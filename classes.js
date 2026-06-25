@@ -161,6 +161,13 @@ class Rope {
           let vn = joint.vel.dot(normal);
           if (vn < 0) {
             joint.vel.sub(p5.Vector.mult(normal, vn * 1.0));
+            // Bleed a little of the leftover (tangential) speed while the joint
+            // is actively pressed onto a peg, so it settles into its wrap
+            // instead of buzzing along the rim. This only ever removes energy on
+            // contact — it can't push the line off its path or add wobble — and
+            // a joint that's merely sliding past (not pressing in, vn >= 0) is
+            // left completely alone.
+            joint.vel.mult(0.92);
           }
         }
       }
@@ -181,7 +188,19 @@ class Rope {
     const js = this.joints;
     const m = js.length;
     if (m < 5) return;
-    const factor = 0.16;
+    // Strength of one averaging step, and how many steps to run per frame. A
+    // free span carries more joints than it needs, so its springs are slightly
+    // compressed and the chain BUCKLES — on a SHORT span that's a tight kink, on
+    // a LONG span (big shape, many pegs) it's a gentle low-frequency sag that a
+    // few passes can't flatten, because each pass only carries the correction
+    // one joint further along. So scale the pass count with the shape's size:
+    // straightening a free span all the way to the straight line between its two
+    // peg anchors is exactly how a real taut string sits, and the average is
+    // convex so it converges ONTO that line and stops — it can't over-flatten or
+    // pull the shape inward past straight. Bigger shapes simply need more passes
+    // to fully settle their long runs.
+    const factor = 0.3;
+    const passes = constrain(Math.round(m / 10), 4, 20);
     const touching = (j) => {
       for (const p of currentPoles) {
         if (!p.isEnabled) continue;
@@ -191,24 +210,34 @@ class Rope {
       }
       return false;
     };
-    const next = new Array(m);
+    // Joints touching a peg (the wrap + corners) or held by the cursor stay put;
+    // everything else is a free-span joint we're allowed to straighten. The mask
+    // is fixed for the frame so corners never drift while we iterate.
+    const fixed = new Array(m);
     for (let i = 0; i < m; i++) {
       const j = js[i];
       const pinned = interactionState.pinned && interactionState.pinned.has(j);
-      if (pinned || touching(j)) {
-        next[i] = { x: j.pos.x, y: j.pos.y };
-        continue;
-      }
-      const prev = js[(i - 1 + m) % m].pos;
-      const nxt = js[(i + 1) % m].pos;
-      const mx = (prev.x + nxt.x) / 2;
-      const my = (prev.y + nxt.y) / 2;
-      next[i] = {
-        x: j.pos.x + (mx - j.pos.x) * factor,
-        y: j.pos.y + (my - j.pos.y) * factor,
-      };
+      fixed[i] = pinned || touching(j);
     }
-    for (let i = 0; i < m; i++) js[i].pos.set(next[i].x, next[i].y);
+    const next = new Array(m);
+    for (let pass = 0; pass < passes; pass++) {
+      for (let i = 0; i < m; i++) {
+        if (fixed[i]) {
+          next[i] = { x: js[i].pos.x, y: js[i].pos.y };
+          continue;
+        }
+        const cur = js[i].pos;
+        const prev = js[(i - 1 + m) % m].pos;
+        const nxt = js[(i + 1) % m].pos;
+        const mx = (prev.x + nxt.x) / 2;
+        const my = (prev.y + nxt.y) / 2;
+        next[i] = {
+          x: cur.x + (mx - cur.x) * factor,
+          y: cur.y + (my - cur.y) * factor,
+        };
+      }
+      for (let i = 0; i < m; i++) js[i].pos.set(next[i].x, next[i].y);
+    }
   }
 
   draw(g, layerAlpha) {
