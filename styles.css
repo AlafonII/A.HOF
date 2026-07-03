@@ -15,6 +15,11 @@
   box-sizing: border-box;
 }
 
+/* The hidden attribute always wins, whatever display a class sets. */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100vh;
@@ -890,10 +895,12 @@ input[type="color"] {
   color: var(--accent);
 }
 
+/* Panels anchored to the tool rail, opening to the RIGHT so they can never
+   clip the viewport edge. */
 .export-panel {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  left: calc(100% + 10px);
+  bottom: 0;
   width: 220px;
   padding: 12px;
   background: #fff;
@@ -903,6 +910,7 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  z-index: 40;
 }
 
 .export-panel[hidden] {
@@ -979,6 +987,14 @@ input[type="color"] {
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+/* On very short windows, shrink rail buttons instead of clipping. */
+@media (max-height: 640px) {
+  .toolbar .tool-btn {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .tool-btn {
@@ -1095,6 +1111,537 @@ input[type="color"] {
   overflow-y: auto;
   z-index: 30;
 }
+
+/* ---------------- Tool rail extras ---------------- */
+
+.rail-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--line-strong);
+}
+
+/* View toggles (grid / wireframe / negative) light up while on. */
+.rail-toggle.on {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ---------------- Top bar icons ---------------- */
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.topbar-icon {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  transition: all 0.15s ease;
+}
+
+.topbar-icon:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------------- Status bar (bottom-left, non-blocking) ---------------- */
+
+.statusbar {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 60%;
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 7px;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.statusbar:has(.status-mode:empty) {
+  display: none;
+}
+
+.status-mode {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--ink);
+}
+
+.status-item:empty,
+.status-info:empty {
+  display: none;
+}
+
+.status-info {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------------- Inspector ---------------- */
+
+.inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inspector .panel[data-ctx][hidden] {
+  display: none;
+}
+
+/* Nested disclosure groups inside a panel. */
+details.subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+details.subgroup > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+}
+
+details.subgroup > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.subgroup > summary::before {
+  content: "▸ ";
+  color: var(--muted);
+}
+
+details.subgroup[open] > summary::before {
+  content: "▾ ";
+}
+
+details.subgroup > summary:hover {
+  color: var(--accent);
+}
+
+details.subgroup > *:not(summary) {
+  margin-top: 6px;
+}
+
+/* ---------------- Layers dock (pinned at the sidebar bottom) -------------- */
+
+.layers-dock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 44%;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--line-strong);
+  background: var(--sidebar-bg);
+}
+
+.layers-dock .layer-list {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.layers-dock-head {
+  align-items: center;
+}
+
+.layers-add {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+/* Locked layers grey out their controls. */
+.layer-row.locked .layer-name {
+  color: var(--muted);
+}
+
+.layer-lock {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.layer-lock:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.layer-lock.on {
+  color: var(--accent);
+}
+
+.layer-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+}
+
+/* ---------------- Onboarding tour ---------------- */
+
+.tour-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  /* Non-blocking: clicks pass through everywhere except the card itself. */
+  pointer-events: none;
+}
+
+.tour-overlay[hidden] {
+  display: none;
+}
+
+/* Ring highlighting the current target (positioned by JS). */
+.tour-ring {
+  position: fixed;
+  z-index: 51;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 0 0 4px rgba(230, 57, 96, 0.15);
+  pointer-events: none;
+  transition: all 0.25s ease;
+}
+
+.tour-card {
+  position: fixed;
+  z-index: 52;
+  width: 270px;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: all 0.25s ease;
+}
+
+.tour-step-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.tour-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tour-text {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.tour-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/* ---------------- Recording mode ---------------- */
+
+/* Chrome-free capture view: every editor surface hidden, canvas letterboxed
+   to the chosen aspect on a dark stage. */
+body.recording .sidebar,
+body.recording .toolbar,
+body.recording .topbar,
+body.recording .statusbar,
+body.recording .layer-thumbs-wrap,
+body.recording .tour-overlay {
+  display: none !important;
+}
+
+body.recording .layout {
+  grid-template-columns: 1fr;
+}
+
+body.recording .canvas-area {
+  background: #17181c;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.recording #canvas {
+  width: var(--rec-w, 100%);
+  height: var(--rec-h, 100%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 60px rgba(0, 0, 0, 0.5);
+}
+
+.record-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(28, 30, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  color: #eee;
+  opacity: 0.25;
+  transition: opacity 0.2s ease;
+}
+
+.record-bar:hover {
+  opacity: 1;
+}
+
+.record-bar[hidden] {
+  display: none;
+}
+
+.record-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #ff6b6b;
+}
+
+.record-presets {
+  display: flex;
+  gap: 4px;
+}
+
+.record-presets .preset-btn {
+  padding: 5px 9px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #ddd;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.record-presets .preset-btn.active {
+  background: #fff;
+  color: #111;
+  border-color: #fff;
+}
+
+.record-bar .btn {
+  padding: 5px 10px;
+  font-size: 11px;
+  background: transparent;
+  color: #ddd;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.record-bar .btn:hover {
+  color: #fff;
+  border-color: #fff;
+}
+
+/* ---------------- Manual overlay ---------------- */
+
+.manual-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(20, 22, 26, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.manual-overlay[hidden] {
+  display: none;
+}
+
+.manual-box {
+  width: min(860px, calc(100vw - 48px));
+  height: min(620px, calc(100vh - 48px));
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.manual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.manual-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.manual-nav {
+  flex: 0 0 200px;
+  overflow-y: auto;
+  padding: 10px;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.manual-nav button {
+  text-align: left;
+  padding: 7px 9px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.manual-nav button:hover {
+  background: #fff;
+}
+
+.manual-nav button.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+.manual-article {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 18px 22px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.manual-article h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.manual-article h4 {
+  margin: 16px 0 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--accent);
+}
+
+.manual-article p {
+  margin: 0 0 8px;
+  color: #3b4048;
+}
+
+.manual-article kbd {
+  padding: 1px 5px;
+  font-family: inherit;
+  font-size: 11px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+
+/* ---------------- Compact layers ---------------- */
+
+.layer-row {
+  padding: 4px 6px;
+  gap: 4px;
+}
+
+.layer-head {
+  gap: 4px;
+}
+
+.layer-name {
+  font-size: 11px;
+}
+
+.layer-expand {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.layer-expand:hover {
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.layer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.layer-body[hidden] {
+  display: none;
+}
+
+.layers-dock.collapsed .layer-list {
+  display: none;
+}
+
+/* ---------------- Smart guides (canvas-drawn, colour reference only) ------- */
 
 /* ---------------- Button feedback animations ---------------- */
 

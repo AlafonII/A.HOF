@@ -1,3 +1,10 @@
+> **⚠ Partially out of date (July 2026):** the spring/`SpringJoint` physics described
+> below was rebuilt as a position-based elastic relaxation (`Rope.relax` in
+> `classes.js`) — same shrink-wrap behaviour, but with no velocities (nothing can
+> oscillate) and sleep-when-settled (no idle cost). See the README's "How the wrapping
+> works". The layer, morph, export and project-file sections below are still broadly
+> accurate.
+
 # A.HOF — Code Explanation
 
 > **If you are a Claude Code agent reading this file, you must keep it updated

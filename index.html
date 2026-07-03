@@ -8,7 +8,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <title>A.HOF — by AXLN</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=20260704g" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link
       href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@100..900&family=Space+Mono:ital,wght@0,400;0,700;1,400;1,700&display=swap"
@@ -18,488 +18,552 @@
 
   <script src="https://cdn.jsdelivr.net/npm/p5@1.9.0/lib/p5.js"></script>
   <!-- ?v= cache-buster: bump when the JS changes so a reload never serves a
-       stale cached copy (e.g. an old classes.js without the latest features). -->
-  <script src="utility.js?v=20250620c" is:inline></script>
-  <script src="classes.js?v=20250620c" is:inline></script>
-  <script src="main.js?v=20250620c" is:inline></script>
+       stale cached copy. -->
+  <script src="utility.js?v=20260704g" is:inline></script>
+  <script src="classes.js?v=20260704g" is:inline></script>
+  <script src="main.js?v=20260704g" is:inline></script>
   <script src="https://unpkg.com/p5.js-svg@1.6.0"></script>
   <body>
     <main class="layout">
-      <aside id="text" class="sidebar">
-        <!-- Scrolling region: everything except the pinned Animation bar -->
-        <div class="sidebar-scroll">
-        <!-- Brand -->
-        <header class="brand">
-          <p class="title">A.HOF</p>
-          <p class="byline">free-form construction · by AXLN</p>
-        </header>
-
-        <!-- Select / edit: current tool + selection status (collapsible). Kept at
-             the top of the menu as a dropdown. -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Select / edit</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <p id="textSelectedMode" class="mode-label"></p>
-            <p id="textSelectedWireframe" class="info"></p>
-            <p id="textSelectedSnap"></p>
-            <p id="textSelectedStatus"></p>
-            <p id="textSelectedInfo" class="info"></p>
-            <p id="textSelectedPole"></p>
-            <p id="textSelectedMeta" class="meta"></p>
-            <p class="hint">(v) select · (c) circle · (p) trace line</p>
-          </div>
-        </details>
-
-        <!-- Shape (contextual to the current selection) — the controls you reach
-             for most, kept open. Deeper settings live in the panels below. -->
-        <section class="panel">
-          <div class="panel-head">
-            <span class="panel-label">Shape</span>
-            <span class="panel-hint">selected / new</span>
-          </div>
-          <label class="toggle-row">
-            <span>colour</span>
-            <input type="color" id="color-picker" value="#2d333d" />
-          </label>
-          <div class="slider-row">
-            <output class="slider-output"><p>opacity:</p></output>
-            <input type="range" min="5" max="100" step="1" value="90"
-              id="shape-opacity-slider" class="slider" />
-            <input type="number" id="shape-opacity-num"
-              class="num shape-opacity-output" data-slider="shape-opacity-slider" />
-          </div>
-          <label class="toggle-row">
-            <span>draw negative (cut-out)</span>
-            <input type="checkbox" id="draw-negative-toggle" />
-          </label>
-        </section>
-
-        <!-- Random: generate a woven shape on the active layer, with tweakable
-             randomness parameters -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Random</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <p class="panel-note">Woven shapes from a random subset of pegs; each
-              layer keeps its own colour / line width — only the shape changes.</p>
-            <label class="toggle-row">
-              <span>apply to</span>
-              <select id="rnd-scope" class="select">
-                <option value="active">active layer</option>
-                <option value="all">all layers</option>
-              </select>
-            </label>
-            <label class="toggle-row">
-              <span>colours</span>
-              <select id="rnd-colours" class="select">
-                <option value="keep">keep per layer</option>
-                <option value="varied">random · different</option>
-                <option value="uniform">random · all same</option>
-              </select>
-            </label>
-            <div class="slider-row">
-              <output class="slider-output"><p>interweave:</p></output>
-              <input type="range" min="0" max="100" step="1" value="60"
-                id="rnd-weave-slider" class="slider" />
-              <input type="number" class="num rnd-weave-output"
-                data-slider="rnd-weave-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>complexity:</p></output>
-              <input type="range" min="1" max="8" step="1" value="4"
-                id="rnd-detail-slider" class="slider" />
-              <input type="number" class="num rnd-detail-output"
-                data-slider="rnd-detail-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>coverage:</p></output>
-              <input type="range" min="10" max="100" step="1" value="70"
-                id="rnd-coverage-slider" class="slider" />
-              <input type="number" class="num rnd-coverage-output"
-                data-slider="rnd-coverage-slider" />
-            </div>
-            <button id="ui-random-shapes" type="button" class="btn btn-primary btn-wide">
-              random
-            </button>
-          </div>
-        </details>
-
-        <!-- Layers: z-ordered, reorderable, per-layer opacity + blend mode -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Layers</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <div id="layer-list" class="layer-list"></div>
-            <div class="button-group">
-              <button id="ui-layer-add" type="button" class="btn">+ layer</button>
-            </div>
-          </div>
-        </details>
-
-        <!-- Depth grid: stack darker, offset copies behind the front shapes -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Depth grid</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <p class="panel-note">Build once, then drag any value to update it live.</p>
-            <div class="slider-row">
-              <output class="slider-output"><p>depth steps:</p></output>
-              <input type="range" min="1" max="12" step="1" value="6"
-                id="depth-steps-slider" class="slider" />
-              <input type="number" class="num depth-steps-output"
-                data-slider="depth-steps-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>falloff:</p></output>
-              <input type="range" min="0.02" max="0.5" step="0.01" value="0.16"
-                id="depth-falloff-slider" class="slider" />
-              <input type="number" class="num depth-falloff-output"
-                data-slider="depth-falloff-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>offset:</p></output>
-              <input type="range" min="0" max="40" step="1" value="7"
-                id="depth-offset-slider" class="slider" />
-              <input type="number" class="num depth-offset-output"
-                data-slider="depth-offset-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>rotate:</p></output>
-              <input type="range" min="-15" max="15" step="0.5" value="2"
-                id="depth-rotate-slider" class="slider" />
-              <input type="number" class="num depth-rotate-output"
-                data-slider="depth-rotate-slider" />
-            </div>
-            <div class="button-group">
-              <button id="ui-depth-build" type="button" class="btn btn-primary">
-                build depth grid
-              </button>
-              <button id="ui-depth-clear" type="button" class="btn">clear depth</button>
-            </div>
-          </div>
-        </details>
-
-        <!-- Background &amp; grid -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Background &amp; grid</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <label class="toggle-row">
-              <span>background colour</span>
-              <input type="color" id="bg-color" value="#ffffff" />
-            </label>
-            <label class="toggle-row">
-              <span>show grid (snap)</span>
-              <input type="checkbox" id="grid-toggle" />
-            </label>
-            <div class="slider-row">
-              <output class="slider-output"><p>peg spacing:</p></output>
-              <input type="range" min="6" max="200" step="1" value="25"
-                id="grid-spacing-slider" class="slider" />
-              <input type="number" class="num grid-spacing-output"
-                data-slider="grid-spacing-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>peg rows:</p></output>
-              <input type="range" min="2" max="30" step="1" value="5"
-                id="offset-slider" name="offset" class="slider" />
-              <input type="number" class="num offset-output"
-                data-slider="offset-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>peg columns:</p></output>
-              <input type="range" min="2" max="30" step="1" value="5"
-                id="chaos-slider" name="chaos" class="slider" />
-              <input type="number" class="num chaos-output"
-                data-slider="chaos-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>all circle Ø:</p></output>
-              <input type="range" min="5" max="400" step="1" value="80"
-                id="all-diameter-slider" class="slider" />
-              <input type="number" class="num all-diameter-output"
-                data-slider="all-diameter-slider" />
-            </div>
-            <div class="button-group">
-              <button id="ui-record" type="button" class="btn">fill peg grid</button>
-              <button id="ui-clear-pegs" type="button" class="btn">clear pegs</button>
-            </div>
-          </div>
-        </details>
-
-        <!-- Style -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Style</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <div id="ui-threshold" class="slider-row">
-              <output class="slider-output"><p>tension:</p></output>
-              <input type="range" min="0.001" max="0.2" step="0.005" value="0.075"
-                id="threshold-slider" name="threshold" class="slider" />
-              <input type="number" class="num threshhold-output"
-                data-slider="threshold-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>line width:</p></output>
-              <input type="range" min="0.1" max="300" step="0.1" value="10"
-                id="stroke-slider" class="slider" />
-              <input type="number" class="num stroke-output"
-                data-slider="stroke-slider" />
-            </div>
-            <label class="toggle-row">
-              <span>striped line (wireframe)</span>
-              <input type="checkbox" id="stripe-toggle" />
-            </label>
-            <p class="panel-note">Splits the line into parallel stripes running
-              along it, in wireframe mode (press w). Use a thicker line width to
-              fit more stripes.</p>
-            <div class="slider-row">
-              <output class="slider-output"><p>stripe width:</p></output>
-              <input type="range" min="0.5" max="80" step="0.5" value="8"
-                id="stripe-width-slider" class="slider" />
-              <input type="number" class="num stripe-width-output"
-                data-slider="stripe-width-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>gap width:</p></output>
-              <input type="range" min="0.5" max="80" step="0.5" value="8"
-                id="stripe-gap-slider" class="slider" />
-              <input type="number" class="num stripe-gap-output"
-                data-slider="stripe-gap-slider" />
-            </div>
-          </div>
-        </details>
-
-        <!-- Colour blending: a palette of inks that stay bright where shapes overlap -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Colour blending</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <p class="panel-note">These are the best overlap colours — they stay
-              bright where shapes cross. Click one to use it.</p>
-            <div id="ink-palette" class="ink-palette"></div>
-          </div>
-        </details>
-
-        <!-- Background reference image (to trace over; never exported) -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Reference image</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <div class="button-group">
-              <button id="ui-bg-upload" type="button" class="btn">
-                upload image
-              </button>
-              <button id="ui-bg-remove" type="button" class="btn">remove</button>
-            </div>
-            <label class="toggle-row">
-              <span>move / resize</span>
-              <input type="checkbox" id="bg-edit-toggle" />
-            </label>
-            <label class="toggle-row">
-              <span>snap to grid</span>
-              <input type="checkbox" id="bg-snap-toggle" />
-            </label>
-            <div class="slider-row">
-              <output class="slider-output"><p>opacity:</p></output>
-              <input type="range" min="0" max="100" step="1" value="60"
-                id="bg-opacity-slider" class="slider" />
-              <input type="number" class="num bg-opacity-output"
-                data-slider="bg-opacity-slider" />
-            </div>
-            <div class="slider-row">
-              <output class="slider-output"><p>scale:</p></output>
-              <input type="range" min="10" max="400" step="1" value="100"
-                id="bg-scale-slider" class="slider" />
-              <input type="number" class="num bg-scale-output"
-                data-slider="bg-scale-slider" />
-            </div>
-            <input type="file" id="bg-file" accept="image/*" hidden />
-          </div>
-        </details>
-
-        <!-- Actions -->
-        <section class="panel">
-          <div class="button-group">
-            <button id="ui-undo" type="button" class="btn">↺ undo</button>
-            <button id="ui-redo" type="button" class="btn">↻ redo</button>
-            <button id="ui-reset" type="button" class="btn">clear shapes</button>
-          </div>
-        </section>
-
-        <!-- Project: save / open the whole construction as a JSON file -->
-        <details class="panel collapsible">
-          <summary class="panel-head">
-            <span class="panel-label">Project</span>
-            <span class="caret">▾</span>
-          </summary>
-          <div class="panel-body">
-            <div class="button-group">
-              <button id="ui-save" type="button" class="btn">save project</button>
-              <button id="ui-open" type="button" class="btn">open project</button>
-            </div>
-            <input type="file" id="project-file" accept="application/json,.json" hidden />
-          </div>
-        </details>
-
-          <!-- Animation: same collapsible dropdown pattern as the other menus -->
-          <details class="panel collapsible" id="anim-dropdown">
-            <summary class="panel-head">
-              <span class="panel-label">Animation</span>
-              <span class="caret">▾</span>
-            </summary>
-            <div class="panel-body">
-              <div class="panel-head">
-                <span class="panel-hint">boards</span>
-                <span class="panel-hint">[ ] to switch</span>
-              </div>
-              <div id="frame-strip" class="frame-strip"></div>
-              <div class="button-group">
-                <button id="ui-frame-add" type="button" class="btn">+ board</button>
-                <button id="ui-frame-dup" type="button" class="btn">duplicate</button>
-                <button id="ui-frame-remove" type="button" class="btn">– board</button>
-              </div>
-
-              <button id="ui-play" type="button" class="btn btn-primary btn-wide">
-                ▶ play
-              </button>
-
-              <div class="slider-row">
-                <output class="slider-output"><p>morph time:</p></output>
-                <input type="range" min="0.2" max="4" step="0.1" value="1.0"
-                  id="speed-slider" class="slider" />
-                <input type="number" class="num speed-output"
-                  data-slider="speed-slider" />
-              </div>
-
-              <label class="toggle-row">
-                <input type="checkbox" id="loop-toggle" checked />
-                <span>loop animation</span>
-              </label>
-            </div>
-          </details>
-
-          <footer class="foot">© 2025 AXLN</footer>
-        </div>
-        <!-- /.sidebar-scroll -->
-      </aside>
-
       <div class="canvas-area">
-        <!-- Left vertical tool palette (Illustrator-style) -->
+        <!-- Left vertical tool rail: tools on top, view toggles below. -->
         <div class="toolbar" id="toolbar">
-          <button
-            type="button"
-            class="tool-btn"
-            data-tool="select"
-            data-tip="Select &amp; edit — move circles, drag line points  (V)"
-          >
+          <button type="button" class="tool-btn" data-tool="select"
+            data-tip="Select &amp; edit — move circles, drag lines  (V)">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path
-                d="M5 3l14 8-6 1.6L9.5 19 5 3z"
-                fill="currentColor"
-              />
+              <path d="M5 3l14 8-6 1.6L9.5 19 5 3z" fill="currentColor" />
             </svg>
           </button>
-          <button
-            type="button"
-            class="tool-btn"
-            data-tool="circle"
-            data-tip="Circle — click to place, drag to size  (C)"
-          >
+          <button type="button" class="tool-btn" data-tool="circle"
+            data-tip="Circle / peg — click to place, drag to size  (C)">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <circle
-                cx="12"
-                cy="12"
-                r="7.5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              />
+              <circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2" />
             </svg>
           </button>
-          <button
-            type="button"
-            class="tool-btn active"
-            data-tool="pen"
-            data-tip="Trace line — drag to draw a path that shrink-wraps  (P)"
-          >
+          <button type="button" class="tool-btn active" data-tool="pen"
+            data-tip="Trace line — drag a loop; it pulls taut around the circles  (P)">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-              <path
-                d="M4 20c6 0 4-9 9-11 3-1.2 5 .5 6 2"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
+              <path d="M4 20c6 0 4-9 9-11 3-1.2 5 .5 6 2" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" />
               <circle cx="4" cy="20" r="1.8" fill="currentColor" />
               <circle cx="19" cy="11" r="1.8" fill="currentColor" />
             </svg>
           </button>
+
+          <div class="rail-sep"></div>
+
+          <button type="button" class="tool-btn rail-toggle" id="rail-grid"
+            data-tip="Snap grid — show &amp; snap to it  (G)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M4 9h16M4 15h16M9 4v16M15 4v16" fill="none"
+                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button type="button" class="tool-btn rail-toggle" id="rail-wire"
+            data-tip="Wireframe / solid fill  (W)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M12 4c4.5 0 8 2.6 8 6.5S16 20 12 20s-8-3.6-8-8.5S7.5 4 12 4z"
+                fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.4" />
+            </svg>
+          </button>
+          <button type="button" class="tool-btn rail-toggle" id="rail-negative"
+            data-tip="Draw negative — new lines cut holes  (N while drawing)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill-rule="evenodd" fill="currentColor"
+                d="M4 4h16v16H4V4zm8 3.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9z" />
+            </svg>
+          </button>
+
+          <div class="rail-sep"></div>
+
+          <button type="button" class="tool-btn" id="ui-undo" data-tip="Undo  (Z)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M8.5 5.5L4 10l4.5 4.5M4.5 10H14a5.5 5.5 0 010 11h-3" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" class="tool-btn" id="ui-redo" data-tip="Redo  (Y)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M15.5 5.5L20 10l-4.5 4.5M19.5 10H10a5.5 5.5 0 000 11h3" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" class="tool-btn" id="ui-reset"
+            data-tip="Clear shapes — delete every line (keeps the circles)">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M6 7h12M9.5 7V5h5v2M8 7l1 13h6l1-13M12 10.5v6M9.7 10.5l.5 6M14.3 10.5l-.5 6"
+                fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button type="button" class="tool-btn" id="ui-export-open"
+            data-tip="Export — PNG, SVG, GIF, video">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M12 3v11M7.5 9.5L12 14l4.5-4.5M5 17v3h14v-3" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" class="tool-btn" id="rail-record"
+            data-tip="Recording mode — clean, UI-free artboard for capture">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" />
+              <circle cx="12" cy="12" r="3.5" fill="currentColor" />
+            </svg>
+          </button>
+
+          <div class="rail-sep"></div>
+
+          <button type="button" class="tool-btn" id="rail-help"
+            data-tip="Help — guided walkthrough &amp; manual">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M9 9.2A3.1 3.1 0 0112 6.5c1.8 0 3.1 1.2 3.1 2.8 0 1.4-.8 2.1-1.8 2.8-.9.6-1.3 1-1.3 2.1"
+                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              <circle cx="12" cy="17.6" r="1.4" fill="currentColor" />
+            </svg>
+          </button>
+
+          <!-- Export panel: anchored to the rail, opens to the right. -->
+          <div id="export-panel" class="export-panel" hidden>
+            <div class="export-head">
+              <span class="export-title">Export</span>
+              <button id="ui-export-close" type="button" class="export-close">×</button>
+            </div>
+            <div class="export-body">
+              <button id="ui-export-png" type="button" class="btn btn-wide">PNG · static</button>
+              <button id="ui-export-svg" type="button" class="btn btn-wide">SVG · static</button>
+              <button id="ui-export-gif" type="button" class="btn btn-wide">Animated GIF</button>
+              <button id="ui-export-video" type="button" class="btn btn-wide">Video · .webm</button>
+              <p id="export-note" class="export-note"></p>
+            </div>
+          </div>
+
+          <!-- Help chooser: walkthrough or manual. -->
+          <div id="help-panel" class="export-panel help-panel" hidden>
+            <div class="export-head">
+              <span class="export-title">Help</span>
+              <button id="ui-help-close" type="button" class="export-close">×</button>
+            </div>
+            <div class="export-body">
+              <button id="ui-help-tour" type="button" class="btn btn-wide">
+                ▶ guided walkthrough
+              </button>
+              <button id="ui-help-manual" type="button" class="btn btn-wide">
+                ⌘ feature manual
+              </button>
+              <p class="export-note">The walkthrough steps through the whole
+                program in place; the manual documents every function and how
+                they work together.</p>
+            </div>
+          </div>
         </div>
 
-        <!-- Floating top bar: contextual settings (left) + export (right) -->
+        <!-- Floating top bar: contextual selection settings only. -->
         <div class="topbar">
           <div class="context-bar" id="context-bar"></div>
-          <div class="topbar-right">
-            <button id="ui-export-open" type="button" class="export-btn">
-              ⤓ Export
-            </button>
+        </div>
 
-            <!-- Export panel: the only place export lives -->
-            <div id="export-panel" class="export-panel" hidden>
-              <div class="export-head">
-                <span class="export-title">Export</span>
-                <button id="ui-export-close" type="button" class="export-close">
-                  ×
-                </button>
-              </div>
-              <div class="export-body">
-                <button id="ui-export-png" type="button" class="btn btn-wide">
-                  PNG · static
-                </button>
-                <button id="ui-export-svg" type="button" class="btn btn-wide">
-                  SVG · static
-                </button>
-                <button id="ui-export-gif" type="button" class="btn btn-wide">
-                  Animated GIF
-                </button>
-                <button id="ui-export-video" type="button" class="btn btn-wide">
-                  Video · .webm
-                </button>
-                <p id="export-note" class="export-note"></p>
-              </div>
+        <!-- Recording-mode bar (visible only while recording mode is active). -->
+        <div id="record-bar" class="record-bar" hidden>
+          <span class="record-label">● rec view</span>
+          <div id="record-presets" class="record-presets"></div>
+          <button id="ui-record-capture" type="button" class="btn"
+            data-tip="Save a PNG at exactly the preset's pixel size">capture</button>
+          <button id="ui-record-exit" type="button" class="btn"
+            data-tip="Back to the editor  (Esc)">✕</button>
+        </div>
+
+        <!-- Manual overlay (built by JS). -->
+        <div id="manual-overlay" class="manual-overlay" hidden>
+          <div class="manual-box">
+            <div class="manual-head">
+              <span class="export-title">A.HOF manual</span>
+              <button id="ui-manual-close" type="button" class="export-close">×</button>
+            </div>
+            <div class="manual-body">
+              <nav id="manual-nav" class="manual-nav"></nav>
+              <article id="manual-article" class="manual-article"></article>
             </div>
           </div>
         </div>
 
         <div id="canvas"></div>
 
-        <!-- Layers preview strip: a small thumbnail per layer along the bottom
-             (front layer at the right). Click to make active; eye to hide; the
-             arrow docks/undocks the whole strip. -->
+        <!-- Slim status bar: current tool + selection hints. -->
+        <div class="statusbar">
+          <span id="textSelectedMode" class="status-mode"></span>
+          <span id="textSelectedStatus" class="status-item"></span>
+          <span id="textSelectedMeta" class="status-item"></span>
+          <span id="textSelectedInfo" class="status-info"></span>
+          <span id="textSelectedSnap" class="status-hidden" hidden></span>
+          <span id="textSelectedPole" class="status-hidden" hidden></span>
+          <span id="textSelectedWireframe" class="status-hidden" hidden></span>
+        </div>
+
+        <!-- Layers preview strip (bottom-right). -->
         <div id="layer-thumbs-wrap" class="layer-thumbs-wrap">
           <button id="layer-thumbs-dock" type="button" class="layer-thumbs-dock"
             title="Hide layer previews">▾</button>
           <div id="layer-thumbs" class="layer-thumbs"></div>
         </div>
+
+        <!-- Onboarding tour (filled by JS; hidden unless running). -->
+        <div id="tour-overlay" class="tour-overlay" hidden>
+          <div id="tour-card" class="tour-card">
+            <p id="tour-step-label" class="tour-step-label"></p>
+            <p id="tour-title" class="tour-title"></p>
+            <p id="tour-text" class="tour-text"></p>
+            <div class="tour-actions">
+              <button id="tour-skip" type="button" class="btn">skip tour</button>
+              <button id="tour-next" type="button" class="btn btn-primary">next</button>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <aside id="text" class="sidebar">
+        <!-- Scrolling inspector region -->
+        <div class="sidebar-scroll">
+          <header class="brand">
+            <p class="title">A.HOF</p>
+            <p class="byline">string &amp; pegs · by AXLN</p>
+          </header>
+
+          <div id="inspector" class="inspector">
+            <!-- Selected line: layer + actions (shown only with a line selected) -->
+            <section class="panel" data-ctx="line">
+              <div class="panel-head">
+                <span class="panel-label">Selected line</span>
+                <span class="panel-hint">(n) negative · del</span>
+              </div>
+              <label class="toggle-row">
+                <span>layer</span>
+                <select id="shape-layer" class="select"></select>
+              </label>
+              <div class="button-group">
+                <button id="ui-line-negative" type="button" class="btn">negative</button>
+                <button id="ui-line-delete" type="button" class="btn">delete</button>
+              </div>
+            </section>
+
+            <!-- Selected circle(s): actions (shown only with circles selected) -->
+            <section class="panel" data-ctx="circle">
+              <div class="panel-head">
+                <span class="panel-label">Selected circle</span>
+                <span class="panel-hint">scroll = resize</span>
+              </div>
+              <div class="button-group">
+                <button id="ui-circle-toggle" type="button" class="btn">on / off</button>
+                <button id="ui-circle-delete" type="button" class="btn">delete</button>
+              </div>
+              <p class="panel-note">Drag to move — lines follow. Off pegs are
+                ignored by the string. Alt-drag duplicates.</p>
+            </section>
+
+            <!-- Ink: colour / opacity for the selection or for new lines -->
+            <section class="panel" data-ctx="always">
+              <div class="panel-head">
+                <span class="panel-label">Ink</span>
+                <span class="panel-hint" id="ink-scope-hint">new lines</span>
+              </div>
+              <label class="toggle-row">
+                <span>colour</span>
+                <input type="color" id="color-picker" value="#2d333d" />
+              </label>
+              <div class="slider-row">
+                <output class="slider-output"><p>opacity:</p></output>
+                <input type="range" min="5" max="100" step="1" value="90"
+                  id="shape-opacity-slider" class="slider" />
+                <input type="number" id="shape-opacity-num"
+                  class="num shape-opacity-output" data-slider="shape-opacity-slider" />
+              </div>
+              <label class="toggle-row">
+                <span>draw negative (cut-out)</span>
+                <input type="checkbox" id="draw-negative-toggle" />
+              </label>
+              <details class="subgroup">
+                <summary>overlap palette</summary>
+                <p class="panel-note">Inks that stay bright where translucent
+                  shapes cross.</p>
+                <div id="ink-palette" class="ink-palette"></div>
+              </details>
+            </section>
+
+            <!-- String style -->
+            <section class="panel" data-ctx="always">
+              <div class="panel-head">
+                <span class="panel-label">String</span>
+              </div>
+              <div id="ui-threshold" class="slider-row">
+                <output class="slider-output"><p>tightness:</p></output>
+                <input type="range" min="0" max="100" step="1" value="100"
+                  id="threshold-slider" name="threshold" class="slider" />
+                <input type="number" class="num threshhold-output"
+                  data-slider="threshold-slider" />
+              </div>
+              <div class="slider-row">
+                <output class="slider-output"><p>line width:</p></output>
+                <input type="range" min="0.1" max="300" step="0.1" value="10"
+                  id="stroke-slider" class="slider" />
+                <input type="number" class="num stroke-output"
+                  data-slider="stroke-slider" />
+              </div>
+              <details class="subgroup">
+                <summary>striped line</summary>
+                <label class="toggle-row">
+                  <span>split into stripes (wireframe)</span>
+                  <input type="checkbox" id="stripe-toggle" />
+                </label>
+                <div class="slider-row">
+                  <output class="slider-output"><p>stripe:</p></output>
+                  <input type="range" min="0.5" max="80" step="0.5" value="8"
+                    id="stripe-width-slider" class="slider" />
+                  <input type="number" class="num stripe-width-output"
+                    data-slider="stripe-width-slider" />
+                </div>
+                <div class="slider-row">
+                  <output class="slider-output"><p>gap:</p></output>
+                  <input type="range" min="0.5" max="80" step="0.5" value="8"
+                    id="stripe-gap-slider" class="slider" />
+                  <input type="number" class="num stripe-gap-output"
+                    data-slider="stripe-gap-slider" />
+                </div>
+              </details>
+            </section>
+
+            <!-- Pegboard / document (hidden while something is selected) -->
+            <section class="panel" data-ctx="none">
+              <div class="panel-head">
+                <span class="panel-label">Pegboard</span>
+              </div>
+              <div class="slider-row">
+                <output class="slider-output"><p>rows:</p></output>
+                <input type="range" min="2" max="30" step="1" value="5"
+                  id="offset-slider" name="offset" class="slider" />
+                <input type="number" class="num offset-output"
+                  data-slider="offset-slider" />
+              </div>
+              <div class="slider-row">
+                <output class="slider-output"><p>columns:</p></output>
+                <input type="range" min="2" max="30" step="1" value="5"
+                  id="chaos-slider" name="chaos" class="slider" />
+                <input type="number" class="num chaos-output"
+                  data-slider="chaos-slider" />
+              </div>
+              <div class="slider-row">
+                <output class="slider-output"><p>spacing:</p></output>
+                <input type="range" min="6" max="200" step="1" value="25"
+                  id="grid-spacing-slider" class="slider" />
+                <input type="number" class="num grid-spacing-output"
+                  data-slider="grid-spacing-slider" />
+              </div>
+              <div class="slider-row">
+                <output class="slider-output"><p>circle Ø:</p></output>
+                <input type="range" min="5" max="400" step="1" value="80"
+                  id="all-diameter-slider" class="slider" />
+                <input type="number" class="num all-diameter-output"
+                  data-slider="all-diameter-slider" />
+              </div>
+              <div class="button-group">
+                <button id="ui-record" type="button" class="btn">fill peg grid</button>
+                <button id="ui-clear-pegs" type="button" class="btn">clear pegs</button>
+              </div>
+              <label class="toggle-row">
+                <span>background colour</span>
+                <input type="color" id="bg-color" value="#ffffff" />
+              </label>
+              <label class="toggle-row">
+                <span>snap grid (g)</span>
+                <input type="checkbox" id="grid-toggle" />
+              </label>
+              <div id="grid-density-row" class="slider-row" hidden>
+                <output class="slider-output"><p>grid cell:</p></output>
+                <input type="range" min="8" max="200" step="1" value="40"
+                  id="grid-density-slider" class="slider" />
+                <input type="number" class="num grid-density-output"
+                  data-slider="grid-density-slider" />
+              </div>
+            </section>
+
+            <!-- Random generator (hidden while something is selected) -->
+            <details class="panel collapsible" data-ctx="none">
+              <summary class="panel-head">
+                <span class="panel-label">Random</span>
+                <span class="caret">▾</span>
+              </summary>
+              <div class="panel-body">
+                <div class="slider-row">
+                  <output class="slider-output"><p>density:</p></output>
+                  <input type="range" min="1" max="10" step="1" value="3"
+                    id="rnd-density-slider" class="slider" />
+                  <input type="number" class="num rnd-density-output"
+                    data-slider="rnd-density-slider" />
+                </div>
+                <div class="slider-row">
+                  <output class="slider-output"><p>interweave:</p></output>
+                  <input type="range" min="0" max="100" step="1" value="60"
+                    id="rnd-weave-slider" class="slider" />
+                  <input type="number" class="num rnd-weave-output"
+                    data-slider="rnd-weave-slider" />
+                </div>
+                <div class="slider-row">
+                  <output class="slider-output"><p>complexity:</p></output>
+                  <input type="range" min="1" max="8" step="1" value="4"
+                    id="rnd-detail-slider" class="slider" />
+                  <input type="number" class="num rnd-detail-output"
+                    data-slider="rnd-detail-slider" />
+                </div>
+                <div class="slider-row">
+                  <output class="slider-output"><p>coverage:</p></output>
+                  <input type="range" min="10" max="100" step="1" value="70"
+                    id="rnd-coverage-slider" class="slider" />
+                  <input type="number" class="num rnd-coverage-output"
+                    data-slider="rnd-coverage-slider" />
+                </div>
+                <label class="toggle-row">
+                  <span>apply to</span>
+                  <select id="rnd-scope" class="select">
+                    <option value="active">active layer</option>
+                    <option value="all">all layers</option>
+                  </select>
+                </label>
+                <label class="toggle-row">
+                  <span>colours</span>
+                  <select id="rnd-colours" class="select">
+                    <option value="keep">keep per layer</option>
+                    <option value="varied">random · different</option>
+                    <option value="uniform">random · all same</option>
+                  </select>
+                </label>
+                <button id="ui-random-shapes" type="button" class="btn btn-primary btn-wide">
+                  generate
+                </button>
+              </div>
+            </details>
+
+            <!-- Advanced: everything you reach for occasionally -->
+            <details class="panel collapsible" data-ctx="always" id="advanced-panel">
+              <summary class="panel-head">
+                <span class="panel-label">More</span>
+                <span class="caret">▾</span>
+              </summary>
+              <div class="panel-body">
+                <details class="subgroup">
+                  <summary>depth grid</summary>
+                  <p class="panel-note">Stacks darker, offset copies behind the
+                    live shapes. Build once, then drag values to update live.</p>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>steps:</p></output>
+                    <input type="range" min="1" max="12" step="1" value="6"
+                      id="depth-steps-slider" class="slider" />
+                    <input type="number" class="num depth-steps-output"
+                      data-slider="depth-steps-slider" />
+                  </div>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>falloff:</p></output>
+                    <input type="range" min="0.02" max="0.5" step="0.01" value="0.16"
+                      id="depth-falloff-slider" class="slider" />
+                    <input type="number" class="num depth-falloff-output"
+                      data-slider="depth-falloff-slider" />
+                  </div>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>offset:</p></output>
+                    <input type="range" min="0" max="40" step="1" value="7"
+                      id="depth-offset-slider" class="slider" />
+                    <input type="number" class="num depth-offset-output"
+                      data-slider="depth-offset-slider" />
+                  </div>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>rotate:</p></output>
+                    <input type="range" min="-15" max="15" step="0.5" value="2"
+                      id="depth-rotate-slider" class="slider" />
+                    <input type="number" class="num depth-rotate-output"
+                      data-slider="depth-rotate-slider" />
+                  </div>
+                  <div class="button-group">
+                    <button id="ui-depth-build" type="button" class="btn btn-primary">build</button>
+                    <button id="ui-depth-clear" type="button" class="btn">clear</button>
+                  </div>
+                </details>
+
+                <details class="subgroup">
+                  <summary>reference image</summary>
+                  <div class="button-group">
+                    <button id="ui-bg-upload" type="button" class="btn">upload image</button>
+                    <button id="ui-bg-remove" type="button" class="btn">remove</button>
+                  </div>
+                  <label class="toggle-row">
+                    <span>move / resize</span>
+                    <input type="checkbox" id="bg-edit-toggle" />
+                  </label>
+                  <label class="toggle-row">
+                    <span>snap to grid</span>
+                    <input type="checkbox" id="bg-snap-toggle" />
+                  </label>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>opacity:</p></output>
+                    <input type="range" min="0" max="100" step="1" value="60"
+                      id="bg-opacity-slider" class="slider" />
+                    <input type="number" class="num bg-opacity-output"
+                      data-slider="bg-opacity-slider" />
+                  </div>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>scale:</p></output>
+                    <input type="range" min="10" max="400" step="1" value="100"
+                      id="bg-scale-slider" class="slider" />
+                    <input type="number" class="num bg-scale-output"
+                      data-slider="bg-scale-slider" />
+                  </div>
+                  <input type="file" id="bg-file" accept="image/*" hidden />
+                </details>
+
+                <details class="subgroup">
+                  <summary>animation</summary>
+                  <div class="panel-head">
+                    <span class="panel-hint">boards</span>
+                    <span class="panel-hint">[ ] to switch</span>
+                  </div>
+                  <div id="frame-strip" class="frame-strip"></div>
+                  <div class="button-group">
+                    <button id="ui-frame-add" type="button" class="btn">+ board</button>
+                    <button id="ui-frame-dup" type="button" class="btn">duplicate</button>
+                    <button id="ui-frame-remove" type="button" class="btn">– board</button>
+                  </div>
+                  <button id="ui-play" type="button" class="btn btn-primary btn-wide">▶ play</button>
+                  <div class="slider-row">
+                    <output class="slider-output"><p>morph time:</p></output>
+                    <input type="range" min="0.2" max="4" step="0.1" value="1.0"
+                      id="speed-slider" class="slider" />
+                    <input type="number" class="num speed-output"
+                      data-slider="speed-slider" />
+                  </div>
+                  <label class="toggle-row">
+                    <input type="checkbox" id="loop-toggle" checked />
+                    <span>loop animation</span>
+                  </label>
+                </details>
+
+                <details class="subgroup">
+                  <summary>project</summary>
+                  <div class="button-group">
+                    <button id="ui-save" type="button" class="btn">save project</button>
+                    <button id="ui-open" type="button" class="btn">open project</button>
+                  </div>
+                  <input type="file" id="project-file" accept="application/json,.json" hidden />
+                </details>
+              </div>
+            </details>
+          </div>
+          <footer class="foot">© 2025 AXLN</footer>
+        </div>
+
+        <!-- Layers: always visible, pinned to the bottom of the sidebar. -->
+        <div class="layers-dock">
+          <div class="panel-head layers-dock-head">
+            <span class="panel-label">Layers</span>
+            <button id="ui-layer-add" type="button" class="btn layers-add">+ layer</button>
+          </div>
+          <div id="layer-list" class="layer-list"></div>
+        </div>
+      </aside>
     </main>
   </body>
 </html>

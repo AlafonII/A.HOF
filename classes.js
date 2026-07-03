@@ -1,456 +1,526 @@
-class SpringJoint {
-  constructor(pos, vel, mass) {
-    this.pos = pos.copy();
-    this.vel = vel.copy();
-    this.mass = mass;
-    this.connections = [];
-    this.baseDamping = 0.975;
+/* =============================================================================
+ * Rope & Pole — elastic shrink-wrap model (position-based).
+ *
+ * A Rope is a dense closed chain of points seeded from the drawn stroke. Each
+ * frame it RELAXES: every point eases toward the midpoint of its neighbours
+ * (the elastic contraction), free spans between peg contacts straighten toward
+ * their chords (a taut string is straight between pegs), and any point inside
+ * a peg disc is projected back to the rim (pegs push the string). This is the
+ * same behaviour as the original spring simulation — the stroke visibly
+ * tightens onto whatever pegs it was drawn around, pegs shove the line as
+ * they move, and dragged lines drape over pegs — but implemented WITHOUT
+ * velocities or forces, so there is nothing to oscillate: every step only
+ * moves points toward equilibrium, and once movement dies out the rope goes
+ * to sleep and costs nothing until something wakes it.
+ * ========================================================================== */
+
+// Target gap between chain points. Dense enough that every peg reads as a
+// smooth arc; periodic resampling keeps this spacing as the loop stretches or
+// contracts (the old fixed-joint-count "chord" artifact can't happen).
+const ROPE_SPACING = 4.5;
+
+// Resamples a closed loop of {x,y} points to ~ROPE_SPACING px per segment.
+function densifyLoopPts(pts, spacing) {
+  spacing = spacing || ROPE_SPACING;
+  const m = pts.length;
+  if (m < 3) return pts.map((p) => ({ x: p.x, y: p.y }));
+  let perim = 0;
+  const segLen = new Array(m);
+  for (let i = 0; i < m; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % m];
+    segLen[i] = Math.hypot(b.x - a.x, b.y - a.y);
+    perim += segLen[i];
   }
-  applyForce(force) {
-    this.vel.add(p5.Vector.div(force, this.mass));
-  }
-  resolve() {
-    for (let n = 0; n < this.connections.length; n++) {
-      let neighbor = this.connections[n][0];
-      let restLength = this.connections[n][1];
-      let springiness = this.connections[n][2];
-      let difference = p5.Vector.sub(neighbor.pos, this.pos);
-      let currentLength = difference.mag();
-      if (currentLength === 0) currentLength = 0.0001;
-      let extension = currentLength - restLength;
-      let springForceMagnitude = springiness * extension;
-      let springForce = difference
-        .copy()
-        .normalize()
-        .mult(springForceMagnitude);
-      this.applyForce(springForce);
-      neighbor.applyForce(p5.Vector.mult(springForce, -1));
+  if (perim === 0) return [{ x: pts[0].x, y: pts[0].y }];
+  const n = Math.max(32, Math.min(1400, Math.round(perim / spacing)));
+  const out = [];
+  const step = perim / n;
+  let idx = 0;
+  let acc = 0;
+  for (let k = 0; k < n; k++) {
+    const target = k * step;
+    while (idx < m - 1 && acc + segLen[idx] < target) {
+      acc += segLen[idx];
+      idx++;
     }
+    const a = pts[idx % m];
+    const b = pts[(idx + 1) % m];
+    const f = segLen[idx % m] > 0 ? (target - acc) / segLen[idx % m] : 0;
+    out.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
   }
-  update() {
-    this.pos.add(this.vel);
-    this.vel.mult(this.baseDamping);
-  }
-  addConnection(joint, length, springiness, dampingFactor) {
-    this.connections.push([joint, length, springiness, dampingFactor]);
-  }
-  bounce(friction, xMin, xMax, yMin, yMax) {
-    if (this.pos.x < xMin) {
-      this.pos.x = xMin;
-      this.vel.x *= -friction;
-    } else if (this.pos.x > xMax) {
-      this.pos.x = xMax;
-      this.vel.x *= -friction;
-    }
-    if (this.pos.y < yMin) {
-      this.pos.y = yMin;
-      this.vel.y *= -friction;
-    } else if (this.pos.y > yMax) {
-      this.pos.y = yMax;
-      this.vel.y *= -friction;
-    }
-  }
+  return out;
+}
+
+// CSS colour string from an HSB array + alpha (for direct canvas drawing).
+function cssColor(hsb, alpha) {
+  const rgb = hsbToRgb(hsb[0], hsb[1], hsb[2]);
+  const a = alpha == null ? 1 : Math.max(0, Math.min(1, alpha));
+  return "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + a + ")";
 }
 
 class Rope {
-  constructor(id, pathPoints, initialSpringiness, jointDamping) {
+  constructor(id, pathPoints) {
     this.id = id;
     // Stable identity that survives reindexing on delete, undo/redo and
     // save/load. Circle→stroke assignments reference this, not the array index.
     this.uid = typeof nextRopeUid === "function" ? nextRopeUid() : id;
-    this.joints = [];
-    this.springiness = initialSpringiness;
-    this.jointDamping = jointDamping;
     this.strokeW = 6;
     this.selected = false;
     this.inverted = false;
     // Per-shape colour (HSB array). null => fall back to the global text colour.
     this.color = null;
-    // Per-shape opacity (0..1). Multiplied by the owning layer's opacity at draw
-    // time so overlapping translucent shapes blend into new colours.
+    // Per-shape opacity (0..1), multiplied by the owning layer's opacity.
     this.opacity = 0.9;
-    // Which layer this shape belongs to (see `layers` in main.js). Defaults to the
-    // active layer at creation time; falls back to layer 1 before layers exist.
+    // Which layer this shape belongs to (see `layers` in main.js).
     this.layerId = typeof activeLayerId === "number" ? activeLayerId : 1;
-    // Frozen shapes are skipped by the physics solver — used for the static,
-    // duplicated copies that make up a depth grid so they don't drift.
+    // Frozen shapes skip relaxation entirely (static depth-grid copies).
     this.frozen = false;
 
-    if (!pathPoints || pathPoints.length < 2) return;
-    for (let p of pathPoints) {
-      let joint = new SpringJoint(
-        p,
-        createVector(random(-0.5, 0.5), random(-0.5, 0.5)),
-        1
-      );
-      joint.baseDamping = this.jointDamping;
-      this.joints.push(joint);
-    }
-
-    let numJoints = this.joints.length;
-    for (let i = 0; i < numJoints; i++) {
-      let jointA = this.joints[i];
-      let jointB = this.joints[(i + 1) % numJoints];
-      jointA.addConnection(
-        jointB,
-        ropeSettings.targetSegmentRestLength,
-        this.springiness,
-        0.1
-      );
-    }
+    // --- Elastic chain ---
+    this.drawnPath = (pathPoints || []).map((p) => ({ x: p.x, y: p.y }));
+    this.outline = densifyLoopPts(this.drawnPath);
+    // Sleeps when relaxed; anything that can change the wrap wakes it.
+    this.settled = false;
+    // Cursor pin while the line is being dragged: [{idx, ox, oy}], anchored
+    // at (pinX, pinY).
+    this.pin = null;
+    this.pinX = 0;
+    this.pinY = 0;
+    this._tick = 0;
   }
 
-  updateSpringiness(newSpringiness) {
-    this.springiness = newSpringiness;
-    for (let joint of this.joints) {
-      for (let conn of joint.connections) {
-        conn[2] = this.springiness;
-      }
-    }
+  wake() {
+    this.settled = false;
+    this._age = 0;
+    this._calm = 0;
   }
 
-  updatePhysics(currentPoles, screenBounds) {
-    for (let joint of this.joints) {
-      // Apply gravity force to each joint
-      // joint.applyForce(p5.Vector.mult(gravity, joint.mass)); // Gravity acts on mass
+  getOutline() {
+    return this.outline;
+  }
 
-      joint.resolve();
-    }
-    for (let joint of this.joints) {
-      const pin =
-        interactionState.pinned && interactionState.pinned.get(joint);
-      if (
-        pin &&
-        mouseIsPressed &&
-        mouseButton === LEFT &&
-        interactionState.draggedJoint
-      ) {
-        // Move the grabbed edge of the band rigidly with the cursor so it can be
-        // draped over another peg and catch on it.
-        joint.pos.set(mouseX + pin.ox, mouseY + pin.oy);
-        joint.vel.set(0, 0);
-      } else {
-        joint.update();
+  centroid() {
+    return pointsCentroid(this.outline);
+  }
+
+  // Index of the chain point nearest to (x,y).
+  nearestIndex(x, y) {
+    let best = 0;
+    let bestSq = Infinity;
+    for (let i = 0; i < this.outline.length; i++) {
+      const p = this.outline[i];
+      const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+      if (d < bestSq) {
+        bestSq = d;
+        best = i;
       }
-      for (let pole of currentPoles) {
-        if (!pole.isEnabled) continue;
-        // Per-layer pegs: a peg bound to a layer only bends shapes on that same
-        // layer. A peg with no layer (layerId == null) affects every layer,
-        // preserving the original behaviour for old projects.
-        if (pole.layerId != null && pole.layerId !== this.layerId) continue;
-        // Per-circle assignment: a circle bound to a specific stroke only bends
-        // that stroke. An unassigned circle (assignedRopeUid == null) affects
-        // every stroke, preserving the original grid-style behaviour.
-        if (
-          pole.assignedRopeUid != null &&
-          pole.assignedRopeUid !== this.uid
-        )
-          continue;
-        let d = p5.Vector.dist(joint.pos, pole.pos);
-        if (d < pole.radius && d > 0.001) {
-          // Repel the joint from the pole's surface
-          let offset = p5.Vector.sub(joint.pos, pole.pos);
-          offset.setMag(pole.radius);
-          joint.pos = p5.Vector.add(pole.pos, offset);
+    }
+    return best;
+  }
 
-          // Remove only the inward velocity component so the joint slides
-          // cleanly along the surface. A restitution > 1 here used to ADD
-          // energy on contact, which made the wrap jitter and spike; 1.0 is a
-          // stable inelastic stop.
-          let normal = offset.copy().normalize();
-          let vn = joint.vel.dot(normal);
-          if (vn < 0) {
-            joint.vel.sub(p5.Vector.mult(normal, vn * 1.0));
-            // Bleed a little of the leftover (tangential) speed while the joint
-            // is actively pressed onto a peg, so it settles into its wrap
-            // instead of buzzing along the rim. This only ever removes energy on
-            // contact — it can't push the line off its path or add wobble — and
-            // a joint that's merely sliding past (not pressing in, vn >= 0) is
-            // left completely alone.
-            joint.vel.mult(0.92);
+  // Pins a short span of the chain to the cursor so a region of the line
+  // follows it rigidly and can be draped over other pegs (old drag feel).
+  beginPin(x, y) {
+    const idx = this.nearestIndex(x, y);
+    const m = this.outline.length;
+    const span = m > 8 ? 2 : 0;
+    this.pin = [];
+    for (let k = -span; k <= span; k++) {
+      const i = (((idx + k) % m) + m) % m;
+      this.pin.push({
+        idx: i,
+        ox: this.outline[i].x - x,
+        oy: this.outline[i].y - y,
+      });
+    }
+    this.pinX = x;
+    this.pinY = y;
+    this.wake();
+  }
+
+  movePin(x, y) {
+    this.pinX = x;
+    this.pinY = y;
+    this.wake();
+  }
+
+  endPin() {
+    this.pin = null;
+    this.wake();
+  }
+
+  /**
+   * One frame of relaxation against the padded discs. Runs several passes of
+   * [shorten segments (elastic tension) → smooth → straighten free spans →
+   * project out of discs]; purely positional, so there are no velocities and
+   * nothing can oscillate. Sets `settled` once movement dies out; a settled
+   * rope returns immediately until something wakes it.
+   */
+  relax(discs, dragged) {
+    if (this.settled && !dragged && !this.pin) return;
+    const pts = this.outline;
+    const m = pts.length;
+    if (m < 5) {
+      this.settled = true;
+      return;
+    }
+    const pinnedIdx = new Set();
+    if (this.pin) for (const p of this.pin) pinnedIdx.add(p.idx);
+
+    // Spatial index over the discs so dense boards (up to 30×30 pegs) stay
+    // cheap: each point only tests the few discs near its cell.
+    const CELL = 64;
+    let near = () => discs;
+    if (discs.length > 10) {
+      const map = new Map();
+      for (const d of discs) {
+        const pad2 = d.r + 8;
+        const x0 = Math.floor((d.x - pad2) / CELL);
+        const x1 = Math.floor((d.x + pad2) / CELL);
+        const y0 = Math.floor((d.y - pad2) / CELL);
+        const y1 = Math.floor((d.y + pad2) / CELL);
+        for (let gx = x0; gx <= x1; gx++) {
+          for (let gy = y0; gy <= y1; gy++) {
+            const key = gx + ":" + gy;
+            let arr = map.get(key);
+            if (!arr) map.set(key, (arr = []));
+            arr.push(d);
           }
         }
       }
-      joint.bounce(
-        0.5,
-        screenBounds.xMin,
-        screenBounds.xMax,
-        screenBounds.yMin,
-        screenBounds.yMax
-      );
+      const EMPTY = [];
+      near = (x, y) =>
+        map.get(Math.floor(x / CELL) + ":" + Math.floor(y / CELL)) || EMPTY;
     }
-  }
 
-  // Gentle neighbour-averaging pass that removes kinks/spikes from the parts of
-  // the outline spanning open space, while leaving joints that are touching a
-  // circle (so the wrap stays tight) and any joint being dragged untouched.
-  smoothOutline(currentPoles) {
-    const js = this.joints;
-    const m = js.length;
-    if (m < 5) return;
-    // Strength of one averaging step, and how many steps to run per frame. A
-    // free span carries more joints than it needs, so its springs are slightly
-    // compressed and the chain BUCKLES — on a SHORT span that's a tight kink, on
-    // a LONG span (big shape, many pegs) it's a gentle low-frequency sag that a
-    // few passes can't flatten, because each pass only carries the correction
-    // one joint further along. So scale the pass count with the shape's size:
-    // straightening a free span all the way to the straight line between its two
-    // peg anchors is exactly how a real taut string sits, and the average is
-    // convex so it converges ONTO that line and stops — it can't over-flatten or
-    // pull the shape inward past straight. Bigger shapes simply need more passes
-    // to fully settle their long runs.
-    const factor = 0.3;
-    const passes = constrain(Math.round(m / 10), 4, 20);
-    const touching = (j) => {
-      for (const p of currentPoles) {
-        if (!p.isEnabled) continue;
-        if (p.layerId != null && p.layerId !== this.layerId) continue;
-        if (p.assignedRopeUid != null && p.assignedRopeUid !== this.uid) continue;
-        if (p5.Vector.dist(j.pos, p.pos) <= p.radius + 1.5) return true;
+    // Push a point out of every disc it sits inside. Iterated: overlapping
+    // pegs form a lens where escaping one disc can land inside the other —
+    // repeating until clear projects onto the UNION boundary instead of
+    // ping-ponging (which would read as jitter and block settling).
+    const project = (p) => {
+      for (let iter = 0; iter < 4; iter++) {
+        let hit = false;
+        for (const d of near(p.x, p.y)) {
+          const dx = p.x - d.x;
+          const dy = p.y - d.y;
+          const distSqv = dx * dx + dy * dy;
+          if (distSqv < d.r * d.r) {
+            const dist = Math.sqrt(distSqv);
+            if (dist < 1e-6) {
+              p.x = d.x + d.r;
+            } else {
+              const s = d.r / dist;
+              p.x = d.x + dx * s;
+              p.y = d.y + dy * s;
+            }
+            hit = true;
+          }
+        }
+        if (!hit) break;
+      }
+    };
+    const touching = (p) => {
+      for (const d of near(p.x, p.y)) {
+        const dx = p.x - d.x;
+        const dy = p.y - d.y;
+        const rr = d.r + 1.5;
+        if (dx * dx + dy * dy <= rr * rr) return true;
       }
       return false;
     };
-    // Joints touching a peg (the wrap + corners) or held by the cursor stay put;
-    // everything else is a free-span joint we're allowed to straighten. The mask
-    // is fixed for the frame so corners never drift while we iterate.
-    const fixed = new Array(m);
-    for (let i = 0; i < m; i++) {
-      const j = js[i];
-      const pinned = interactionState.pinned && interactionState.pinned.has(j);
-      fixed[i] = pinned || touching(j);
-    }
-    const next = new Array(m);
-    for (let pass = 0; pass < passes; pass++) {
-      for (let i = 0; i < m; i++) {
-        if (fixed[i]) {
-          next[i] = { x: js[i].pos.x, y: js[i].pos.y };
-          continue;
-        }
-        const cur = js[i].pos;
-        const prev = js[(i - 1 + m) % m].pos;
-        const nxt = js[(i + 1) % m].pos;
-        const mx = (prev.x + nxt.x) / 2;
-        const my = (prev.y + nxt.y) / 2;
-        next[i] = {
-          x: cur.x + (mx - cur.x) * factor,
-          y: cur.y + (my - cur.y) * factor,
-        };
+    const insideAny = (x, y) => {
+      for (const d of near(x, y)) {
+        const dx = x - d.x;
+        const dy = y - d.y;
+        if (dx * dx + dy * dy < d.r * d.r) return true;
       }
-      for (let i = 0; i < m; i++) js[i].pos.set(next[i].x, next[i].y);
+      return false;
+    };
+
+    // More passes for bigger loops (tension propagates ~one point per pass),
+    // fewer while dragging (responsiveness).
+    const passes = dragged
+      ? 10
+      : Math.max(10, Math.min(28, Math.round(m / 12)));
+    // The elastic: every segment wants to be SHORTER than the chain spacing,
+    // so the loop is always under tension and contracts until the pegs stop
+    // it — the exact role the old springs' short rest length played.
+    const REST = ROPE_SPACING * 0.5;
+    const STIFF = 0.5; // constraint strength per pass (≤ 0.5 is smooth)
+    const SMOOTH = 0.2; // light kink smoothing
+    const STRAIGHTEN = 0.3; // free-span pull toward its chord
+    const MAX_STEP = 9; // px per pass — a span can never leap a peg
+
+    const applyPins = () => {
+      if (!this.pin) return;
+      for (const p of this.pin) {
+        pts[p.idx].x = this.pinX + p.ox;
+        pts[p.idx].y = this.pinY + p.oy;
+      }
+    };
+
+    // Frame-start snapshot: the settle decision compares real end-of-frame
+    // displacement, which is honest and cannot be fooled by internal churn.
+    const startX = new Float64Array(m);
+    const startY = new Float64Array(m);
+    for (let i = 0; i < m; i++) {
+      startX[i] = pts[i].x;
+      startY[i] = pts[i].y;
     }
+
+    for (let pass = 0; pass < passes; pass++) {
+      applyPins();
+
+      // 1) Tension: shorten every over-long segment (Gauss-Seidel, alternate
+      // sweep direction so the contraction propagates both ways).
+      const fwd = pass % 2 === 0;
+      for (let k = 0; k < m; k++) {
+        const i = fwd ? k : m - 1 - k;
+        const a = pts[i];
+        const b = pts[(i + 1) % m];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy);
+        if (len <= REST || len < 1e-6) continue;
+        const corr = ((len - REST) / len) * STIFF * 0.5;
+        const aPin = pinnedIdx.has(i);
+        const bPin = pinnedIdx.has((i + 1) % m);
+        if (!aPin) {
+          a.x += dx * corr * (bPin ? 2 : 1);
+          a.y += dy * corr * (bPin ? 2 : 1);
+        }
+        if (!bPin) {
+          b.x -= dx * corr * (aPin ? 2 : 1);
+          b.y -= dy * corr * (aPin ? 2 : 1);
+        }
+      }
+
+      // 2) Light smoothing so the chain can't kink.
+      for (let i = 0; i < m; i++) {
+        if (pinnedIdx.has(i)) continue;
+        const a = pts[(i - 1 + m) % m];
+        const b = pts[(i + 1) % m];
+        const p = pts[i];
+        p.x += ((a.x + b.x) / 2 - p.x) * SMOOTH;
+        p.y += ((a.y + b.y) / 2 - p.y) * SMOOTH;
+      }
+
+      // 3) Pegs push the string out (this is what shapes the wrap).
+      for (let i = 0; i < m; i++) {
+        if (!pinnedIdx.has(i)) project(pts[i]);
+      }
+
+      // 4) Every other pass: straighten each free span toward the straight
+      // chord between the peg contacts (or pins) that anchor it — a real taut
+      // string is straight between pegs. Runs are found cyclically starting
+      // from an anchor; steps are capped and immediately projected so a
+      // moving span can never leap across a peg. COARSE only: a run is pulled
+      // only while it sags well clear of its chord — near convergence the
+      // anchor set can flap between frames, and re-pulling nearly-straight
+      // spans would yank them between configurations forever.
+      if (pass % 2 === 1) {
+        const anchor = new Array(m);
+        let s0 = -1;
+        for (let i = 0; i < m; i++) {
+          anchor[i] = pinnedIdx.has(i) || touching(pts[i]);
+          if (anchor[i] && s0 < 0) s0 = i;
+        }
+        if (s0 >= 0) {
+          let k = 0;
+          while (k < m) {
+            // advance to the next free run after an anchor
+            while (k < m && anchor[(s0 + k) % m]) k++;
+            if (k >= m) break;
+            const runStart = k;
+            while (k < m && !anchor[(s0 + k) % m]) k++;
+            const runEnd = k - 1; // inclusive, in rotated coords
+            const A = pts[(s0 + runStart - 1 + m) % m];
+            const B = pts[(s0 + runEnd + 1) % m];
+            const len = runEnd - runStart + 2;
+            // Gate: only pull runs that genuinely sag off their chord.
+            let sag = 0;
+            for (let j = runStart; j <= runEnd; j++) {
+              const idx = (s0 + j) % m;
+              const f = (j - runStart + 1) / len;
+              const dx = pts[idx].x - (A.x + (B.x - A.x) * f);
+              const dy = pts[idx].y - (A.y + (B.y - A.y) * f);
+              const d2 = dx * dx + dy * dy;
+              if (d2 > sag) sag = d2;
+            }
+            if (sag < 64) continue; // < 8px: leave to the gentle steps
+            for (let j = runStart; j <= runEnd; j++) {
+              const idx = (s0 + j) % m;
+              const f = (j - runStart + 1) / len;
+              const tx = A.x + (B.x - A.x) * f;
+              const ty = A.y + (B.y - A.y) * f;
+              // A chord target inside a peg means this span is BLOCKED — the
+              // gentle tension/projection steps drape it around the peg.
+              // Pulling toward the blocked chord would just cycle against the
+              // projection forever (visible as endless micro-motion).
+              if (insideAny(tx, ty)) continue;
+              let dx = (tx - pts[idx].x) * STRAIGHTEN;
+              let dy = (ty - pts[idx].y) * STRAIGHTEN;
+              const dd = Math.hypot(dx, dy);
+              if (dd > MAX_STEP) {
+                dx *= MAX_STEP / dd;
+                dy *= MAX_STEP / dd;
+              }
+              pts[idx].x += dx;
+              pts[idx].y += dy;
+              project(pts[idx]);
+            }
+          }
+        }
+      }
+
+    }
+    applyPins();
+
+    // How far did the frame actually move anything?
+    let maxDispSq = 0;
+    for (let i = 0; i < m; i++) {
+      const dx = pts[i].x - startX[i];
+      const dy = pts[i].y - startY[i];
+      const d = dx * dx + dy * dy;
+      if (d > maxDispSq) maxDispSq = d;
+    }
+
+    // Keep the chain evenly spaced as it stretches/contracts, so every wrap
+    // stays a smooth arc (this is what prevents the old "chord" artifacts).
+    // Never while pinned (indices must stay stable).
+    this._tick++;
+    if (!this.pin && this._tick % 6 === 0) {
+      this.outline = densifyLoopPts(this.outline);
+      for (const p of this.outline) project(p);
+    }
+
+    const disp = Math.sqrt(maxDispSq);
+
+    // Settle once whole-frame movement has been sub-pixel for a few frames —
+    // invisible residual creep must not keep the simulation running. The age
+    // failsafe guarantees a rope can NEVER relax forever.
+    this._age = (this._age || 0) + 1;
+    if (!dragged && !this.pin && disp < 0.15) {
+      this._calm = (this._calm || 0) + 1;
+      if (this._calm >= 3) this.settled = true;
+    } else {
+      this._calm = 0;
+    }
+    if (!dragged && !this.pin && this._age > 300) this.settled = true;
+  }
+
+  // --- Drawing -------------------------------------------------------------
+
+  // Appends the closed chain to a Canvas2D context.
+  tracePathInto(ctx) {
+    const pts = this.outline;
+    if (!pts || pts.length < 2) return;
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath();
   }
 
   draw(g, layerAlpha) {
     g = g || window;
+    const ctx = g.drawingContext;
+    if (!ctx) return;
+    if (!this.outline || this.outline.length < 2) return;
 
-    // Effective opacity = per-shape opacity × the owning layer's opacity. This is
-    // what makes stacked translucent shapes blend into new colours.
     const op = this.opacity != null ? this.opacity : 0.9;
-    let alpha = op * (layerAlpha == null ? 1 : layerAlpha);
-    let currentRenderMode =
+    const alpha = op * (layerAlpha == null ? 1 : layerAlpha);
+    const mode =
       renderState.ropeRenderModes[renderState.currentRopeRenderModeIndex];
+    const shapeColor = this.color || currentColors.guide;
 
-    if (this.joints.length === 0) return;
-    setLineDash([]);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
 
-    // Each shape can carry its own colour; fall back to the global text colour.
-    let shapeColor = this.color || currentColors.guide;
-
-    if (currentRenderMode === "wireframe") {
-      if (g.drawingContext) g.drawingContext.setLineDash([]);
+    if (mode === "wireframe") {
       const striped =
         typeof stripeSettings !== "undefined" && stripeSettings.enabled;
-      if (striped && this.joints.length >= 3) {
-        // Striped line: the outline drawn as parallel sub-stripes that run ALONG
-        // the line (offset across the line width), not perpendicular dashes.
-        this.drawStripedOutline(g, shapeColor, alpha);
+      if (striped && this.outline.length >= 8) {
+        this.drawStripedOutline(ctx, shapeColor, alpha);
       } else {
-        // Alpha is 0..1 here (colorMode max alpha is 1.0 on both the main canvas
-        // and the SVG buffer), so it must NOT be scaled to 0-255 or it clamps to
-        // fully opaque and translucency is lost.
-        g.stroke(...shapeColor, alpha);
-        g.strokeWeight(this.strokeW);
-        g.noFill();
-        if (this.joints.length === 1) {
-          g.ellipse(
-            this.joints[0].pos.x,
-            this.joints[0].pos.y,
-            this.strokeW,
-            this.strokeW
-          );
-        } else if (this.joints.length === 2) {
-          g.line(
-            this.joints[0].pos.x,
-            this.joints[0].pos.y,
-            this.joints[1].pos.x,
-            this.joints[1].pos.y
-          );
-        } else {
-          g.beginShape();
-          g.curveVertex(
-            this.joints[this.joints.length - 1].pos.x,
-            this.joints[this.joints.length - 1].pos.y
-          );
-          for (let joint of this.joints) {
-            g.curveVertex(joint.pos.x, joint.pos.y);
-          }
-          g.curveVertex(this.joints[0].pos.x, this.joints[0].pos.y);
-          g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
-          g.endShape();
-        }
+        ctx.strokeStyle = cssColor(shapeColor, alpha);
+        ctx.lineWidth = this.strokeW;
+        ctx.beginPath();
+        this.tracePathInto(ctx);
+        ctx.stroke();
       }
     } else {
-      // 'fill' mode — a clean, solid (translucent) shape with NO visible
-      // outline. Drawing a stroke as well as the fill would double the alpha
-      // along the rim and show as a darker outline on top of the fill, so the
-      // fill carries the whole shape and the stroke is reserved purely for the
-      // dashed selection indicator below. Alpha is 0..1 (see note above).
-      if (this.inverted && typeof g.erase === "function") {
-        // A negative is a TRUE cut-out: erase to transparency (destination-out)
-        // so it shows through to whatever is behind it, instead of painting an
-        // opaque background-coloured patch over it. The hole reads as the page
-        // background on-canvas (the canvas element tracks bgMain) and exports as
-        // genuine transparency in the PNG.
-        g.erase();
-        g.noStroke();
-        this.traceBody(g);
-        g.noErase();
+      // 'fill' mode — solid translucent shape, no outline.
+      const canErase =
+        typeof CanvasRenderingContext2D !== "undefined" &&
+        ctx instanceof CanvasRenderingContext2D;
+      if (this.inverted && canErase) {
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "rgba(0,0,0," + alpha + ")";
+      } else if (this.inverted) {
+        ctx.fillStyle = cssColor(currentColors.bgMain, alpha);
       } else {
-        g.fill(...shapeColor, alpha);
-        // SVG (or any renderer without erase()) falls back to a bg-colour fill.
-        if (this.inverted) g.fill(...currentColors.bgMain, alpha);
-        g.noStroke();
-        this.traceBody(g);
+        ctx.fillStyle = cssColor(shapeColor, alpha);
       }
-
-      // Thin dashed selection indicator, drawn as a stroke-only overlay so it
-      // survives the erase pass above and never doubles the fill alpha.
-      if (this.selected) {
-        setLineDash([4, 4]);
-        g.stroke(...currentColors.guide, 0.9);
-        g.strokeWeight(1);
-        g.noFill();
-        this.traceBody(g);
-        setLineDash([]);
-      }
+      ctx.beginPath();
+      this.tracePathInto(ctx);
+      ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
     }
+
+    if (this.selected) {
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = cssColor(currentColors.link, 0.9);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      this.tracePathInto(ctx);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
-  // Issues the closed-shape geometry (begin/vertices/end) for the current joints
-  // WITHOUT setting any fill/stroke styling, so callers can fill, erase or stroke
-  // the same body. Mirrors the fill-mode shaping used above.
-  traceBody(g) {
-    g = g || window;
-    if (this.joints.length === 1) {
-      g.ellipse(
-        this.joints[0].pos.x,
-        this.joints[0].pos.y,
-        this.strokeW * 1.5,
-        this.strokeW * 1.5
-      );
-    } else if (this.joints.length === 2) {
-      let p1 = this.joints[0].pos;
-      let p2 = this.joints[1].pos;
-      let thickness = max(this.strokeW, 1.5);
-      let angle = atan2(p2.y - p1.y, p2.x - p1.x);
-      let dxOffset = (thickness / 2) * sin(angle);
-      let dyOffset = (thickness / 2) * cos(angle);
-      g.beginShape();
-      g.vertex(p1.x + dxOffset, p1.y - dyOffset);
-      g.vertex(p2.x + dxOffset, p2.y - dyOffset);
-      g.vertex(p2.x - dxOffset, p2.y + dyOffset);
-      g.vertex(p1.x - dxOffset, p1.y + dyOffset);
-      g.endShape(CLOSE);
-    } else {
-      g.beginShape();
-      g.curveVertex(
-        this.joints[this.joints.length - 1].pos.x,
-        this.joints[this.joints.length - 1].pos.y
-      );
-      for (let joint of this.joints) {
-        g.curveVertex(joint.pos.x, joint.pos.y);
-      }
-      g.curveVertex(this.joints[0].pos.x, this.joints[0].pos.y);
-      g.curveVertex(this.joints[1].pos.x, this.joints[1].pos.y);
-      g.endShape(CLOSE);
-    }
-  }
-
-  // Draws the wireframe outline as several thin parallel "rails" that run ALONG
-  // the line: copies of the outline offset across the line width by ± multiples
-  // of (stripe + gap). Use a thick line width to fit more rails.
-  drawStripedOutline(g, shapeColor, alpha) {
-    const js = this.joints;
-    const m = js.length;
-    const W = Math.max(this.strokeW, 1); // total band = the line width
+  // Striped line: parallel offset "rails" of the chain, spread across the
+  // line width (offset along each point's local normal).
+  drawStripedOutline(ctx, shapeColor, alpha) {
+    const pts = this.outline;
+    const m = pts.length;
+    const W = Math.max(this.strokeW, 1);
     const sw = Math.max(0.5, stripeSettings.width);
     const gap = Math.max(0, stripeSettings.gap);
     const period = Math.max(0.5, sw + gap);
-    if (g.drawingContext) g.drawingContext.setLineDash([]);
-    g.noFill();
-    g.stroke(...shapeColor, alpha);
-    g.strokeWeight(sw);
-
-    // Unit normal at joint i (perpendicular to the local tangent next-prev).
+    const half = Math.max(0, W / 2 - sw / 2);
+    const n = Math.floor((2 * half) / period);
+    const start = -(n * period) / 2;
+    ctx.strokeStyle = cssColor(shapeColor, alpha);
+    ctx.lineWidth = sw;
     const normal = (i) => {
-      const a = js[(i - 1 + m) % m].pos;
-      const c = js[(i + 1) % m].pos;
-      const tx = c.x - a.x;
-      const ty = c.y - a.y;
+      const a = pts[(i - 1 + m) % m];
+      const b = pts[(i + 1) % m];
+      const tx = b.x - a.x;
+      const ty = b.y - a.y;
       const L = Math.hypot(tx, ty) || 1;
       return { x: -ty / L, y: tx / L };
     };
-    // Draw the outline offset perpendicular by `d`.
-    const drawAt = (d) => {
-      const P = (i) => {
-        const n = normal(i);
-        return [js[i].pos.x + n.x * d, js[i].pos.y + n.y * d];
-      };
-      g.beginShape();
-      let p = P(m - 1);
-      g.curveVertex(p[0], p[1]);
+    for (let k = 0; k <= n; k++) {
+      const d = start + k * period;
+      ctx.beginPath();
       for (let i = 0; i < m; i++) {
-        p = P(i);
-        g.curveVertex(p[0], p[1]);
+        const nv = normal(i);
+        const x = pts[i].x + nv.x * d;
+        const y = pts[i].y + nv.y * d;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
-      p = P(0);
-      g.curveVertex(p[0], p[1]);
-      p = P(1);
-      g.curveVertex(p[0], p[1]);
-      g.endShape();
-    };
-
-    // Spread the rails across the band [-W/2, W/2], centred.
-    const half = Math.max(0, W / 2 - sw / 2);
-    const n = Math.floor((2 * half) / period); // extra rails beyond the centre one
-    const start = -(n * period) / 2;
-    for (let k = 0; k <= n; k++) drawAt(start + k * period);
-  }
-
-  /**
-   * Returns the shape's current outline as a plain array of {x,y} points.
-   * Used by the morph engine to interpolate between shapes on different frames.
-   */
-  getOutline() {
-    return this.joints.map((j) => ({ x: j.pos.x, y: j.pos.y }));
-  }
-
-  /**
-   * Centroid of the shape, in canvas coordinates.
-   */
-  centroid() {
-    return pointsCentroid(this.getOutline());
+      ctx.closePath();
+      ctx.stroke();
+    }
   }
 }
 
 /**
- * Draws a closed, smooth shape from a list of {x,y} points using the same
- * curveVertex styling as Rope's fill mode. Shared by the morph renderer so an
- * animated shape looks identical to a hand-drawn board.
- * @param {object} g           p5 graphics target (or window)
- * @param {Array}  pts         outline points
- * @param {Array}  fillColor   HSB colour array
- * @param {number} strokeW     stroke weight
+ * Draws a closed, smooth shape from a list of {x,y} points (morph renderer).
  */
 function drawClosedShape(g, pts, fillColor, strokeW, opacity) {
   g = g || window;
@@ -468,6 +538,17 @@ function drawClosedShape(g, pts, fillColor, strokeW, opacity) {
   g.endShape(CLOSE);
 }
 
+// Monotonic source of stable Pole uids (survive undo/redo and save/load).
+let poleUidSeq = 1;
+function nextPoleUid() {
+  return poleUidSeq++;
+}
+function reservePoleUids(usedUids) {
+  for (const u of usedUids) {
+    if (typeof u === "number" && u >= poleUidSeq) poleUidSeq = u + 1;
+  }
+}
+
 class Pole {
   constructor(x, y, radius) {
     this.pos = createVector(x, y);
@@ -476,26 +557,24 @@ class Pole {
     this.isSelected = false;
     this.lastSelected = false;
     this.id;
+    this.puid = nextPoleUid();
     // uid of the stroke this circle is bound to; null => affects all strokes.
     this.assignedRopeUid = null;
-    // Which layer this peg belongs to; only shapes on the same layer wrap it.
-    // null => affects all layers (old projects / shared pegs). New pegs are
-    // bound to the active layer so deleting one only affects that layer.
+    // Which layer this peg belongs to; null => affects all layers.
     this.layerId = typeof activeLayerId === "number" ? activeLayerId : null;
   }
 
   draw() {
     let foundClosestPole = false;
-    setLineDash([]); // CORE FIX: Reset dash style to solid for each pole at the start.
-    let currentPoleStrokeWeight = 1.5; // Default strokeWeight
+    setLineDash([]);
+    let currentPoleStrokeWeight = 1.5;
     let isSelected = selectedPoles.includes(this);
     let isHovered = hoverPoles.includes(this);
     let isPrimaryInteraction = this === interactionState.poleInteractionTarget;
     let poleFillColor;
-    let poleStrokeColor = null; // null means noStroke() will be called
+    let poleStrokeColor = null;
     let closestPole = false;
 
-    // --- Pole drawing logic for 'pole_adjust' mode ---
     if (interactionState.currentMode === "pole_adjust") {
       if (!interactionState.isDraggingSelection) {
         if (dist(mouseX, mouseY, this.pos.x, this.pos.y) < this.radius + 5) {
@@ -508,96 +587,71 @@ class Pole {
         interactionState.selectionEndY = mouseY;
       }
 
-      // Style for selected poles
       if (isSelected) {
-        poleStrokeColor = isPrimaryInteraction
-          ? color(...currentColors.guide, 0.05)
-          : color(...currentColors.guide, 0.05);
+        poleStrokeColor = color(...currentColors.guide, 0.05);
         poleFillColor = isPrimaryInteraction
           ? color(...currentColors.link, 0.5)
           : color(...currentColors.link, 0.45);
       } else {
-        // Style for non-selected poles
-        setLineDash([3, 3]); // Reset dash style to solid for each this at the start.
-        poleFillColor = color(...currentColors.guide, 0.05); // A muted blue for non-selected poles
-        poleStrokeColor = color(...currentColors.guide, 0.15); // No stroke for non-selected enabled poles
-
-        // Style for hovered poles
+        setLineDash([3, 3]);
+        poleFillColor = color(...currentColors.guide, 0.05);
+        poleStrokeColor = color(...currentColors.guide, 0.15);
         if (isHovered) {
-          setLineDash([3, 3]); // Reset dash style to solid for each this at the start.
-          poleFillColor = color(...currentColors.link, 0.15); // A muted blue for non-selected poles
-          poleStrokeColor = color(...currentColors.link, 0.15); // No stroke for non-selected enabled poles
+          setLineDash([3, 3]);
+          poleFillColor = color(...currentColors.link, 0.15);
+          poleStrokeColor = color(...currentColors.link, 0.15);
         }
       }
 
-      // Style for disabled poles
       if (!this.isEnabled) {
-        setLineDash([6, 6]); // Apply dash for disabled this in rope mode
+        setLineDash([6, 6]);
         poleStrokeColor = color(...currentColors.guide, 0.25);
         poleFillColor = color(...currentColors.guide, 0.2);
       }
-
-      // Style for disabled and selected poles
       if (!this.isEnabled && isSelected) {
-        setLineDash([6, 6]); // Apply dash for disabled this in rope mode
+        setLineDash([6, 6]);
         poleStrokeColor = color(...currentColors.link, 0.25);
         poleFillColor = color(...currentColors.link, 0.2);
       }
 
-      // Style for the closest pole to the mouse
       if (closestPole) {
-        setLineDash([5, 5]); // Apply dash for disabled this in rope mode
+        setLineDash([5, 5]);
         poleStrokeColor = color(...currentColors.link, 0.3);
         poleFillColor = color(...currentColors.link, 0.1);
-
         if (!interactionState.isDragging) {
           cursor(HAND);
         }
       }
-
       if (!foundClosestPole || this.length == 0) {
         if (!interactionState.isDragging) {
           cursor(ARROW);
         }
       }
 
-      // this movement crosshair
       if (interactionState.crosshairToggle && isPrimaryInteraction) {
         fill(color(...currentColors.guide, 0.15));
         drawCross(this.pos.x, this.pos.y, 0.5, 3000, 0);
       }
     } else {
-      // --- Pole drawing logic for 'rope' mode ---
-
       if (mouseX > 0 || mouseX < width || mouseY > 0 || mouseY > height) {
-        cursor("/rogo/pen_small.cur");
+        cursor(CROSS);
       }
-
-      // Style for enabled poles
       if (this.isEnabled) {
         poleFillColor = color(...currentColors.guide, 0.1);
-        poleStrokeColor = null; // No stroke for enabled poles in rope mode
+        poleStrokeColor = null;
       } else {
-        // Style for disabled poles
-        poleFillColor = null; // noFill()
+        poleFillColor = null;
         poleStrokeColor = color(...currentColors.guide, 0.25);
         currentPoleStrokeWeight = 1;
-        setLineDash([6, 6]); // Apply dash for disabled this in rope mode
+        setLineDash([6, 6]);
       }
     }
 
-    // --- Apply the determined styles and draw the pole ---
     strokeWeight(currentPoleStrokeWeight);
-    if (poleFillColor) {
-      fill(poleFillColor);
-    } else {
-      noFill();
-    }
-    if (poleStrokeColor) {
-      stroke(poleStrokeColor);
-    } else {
-      noStroke();
-    }
+    if (poleFillColor) fill(poleFillColor);
+    else noFill();
+    if (poleStrokeColor) stroke(poleStrokeColor);
+    else noStroke();
 
     if (this.pos && typeof this.radius === "number" && this.radius > 0) {
       ellipse(this.pos.x, this.pos.y, this.radius * 2, this.radius * 2);
@@ -617,4 +671,9 @@ class Pole {
       drawCross(this.pos.x, this.pos.y, this.radius / 3, 0.5, 0, true);
     }
   }
+}
+
+// Node export for unit tests (browser usage relies on the globals above).
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { Rope, densifyLoopPts, ROPE_SPACING };
 }
