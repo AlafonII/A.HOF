@@ -546,7 +546,7 @@ function wallHands() {
     const was = at.get(e.pointerId), w = S.wall; if (!was || !w) return; const p = [e.clientX, e.clientY];
     if (at.size === 1) { if (!far && Math.hypot(p[0] - el.x0[0], p[1] - el.x0[1]) < 8) return; far = true; w.drag(...was, ...p, view.w, view.h); }
     at.set(e.pointerId, p);
-    if (at.size === 2) { const [a, b] = [...at.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (gap) { w.scale(d / gap); w.twist(-Math.atan2(Math.sin(t - slant), Math.cos(t - slant)) * 1.4); } gap = d; slant = t; }
+    if (at.size === 2) { const [a, b] = [...at.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (gap) { w.scale(d / gap); w.twist(-Math.atan2(Math.sin(t - slant), Math.cos(t - slant)) * 0.8); } gap = d; slant = t; }
   };
   el.onpointerup = el.onpointercancel = (e) => { if (at.delete(e.pointerId) && !far && e.type === 'pointerup' && S.wall) { S.wall.hang(view.w, view.h, e.clientX, e.clientY); aim(''); sound.pluck(90, 0.5, 0, 'cord'); navigator.vibrate?.(12); if (S.mat !== 'print' && !calm.matches) { go.rise = { a: 0.35, b: 1, t0: performance.now(), d: 700 }; look.rise = 0.35; } } gap = 0; };
   el.onwheel = (e) => { e.preventDefault(); S.wall?.scale(Math.exp(-e.deltaY * 0.0016)); };

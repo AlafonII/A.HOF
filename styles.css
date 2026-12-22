@@ -118,7 +118,7 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
 #aim { position: absolute; left: 50%; top: calc(18px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 36px); background: #08090A; color: #FAFCFD; border-radius: 20px; padding: 9px 16px; text-align: center; opacity: 0; transition: opacity .3s; } #aim.on { opacity: 1; }
 #wall::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: 0; transition: opacity .5s; pointer-events: none; } #wall.snap::after { opacity: .8; transition: none; }
 @media (max-height: 519px) and (orientation: landscape) {
-  .walled #bar { inset: 0 0 0 auto; width: 150px; grid-template-columns: 1fr; grid-template-rows: auto 1fr auto auto; justify-items: center; padding: 14px 16px; } #photo { justify-self: center; } .walled .mats { left: auto; right: 0; width: 150px; top: 70px; bottom: auto; display: grid; justify-items: center; gap: 0; }
+  .walled #bar { inset: 0 0 0 auto; width: 150px; grid-template-columns: 1fr; grid-template-rows: auto 1fr auto auto; justify-items: center; padding: 8px 16px; } #shutter { grid-row: 3; } #down { grid-row: 1; } #photo { justify-self: center; grid-row: 4; } .walled .mats { left: auto; right: 0; width: 150px; top: 60px; bottom: auto; display: grid; justify-items: center; gap: 2px; } .walled .mats button { min-height: 40px; }
 }
 .bare > :not(canvas) { display: none !important; }
 .embed #print { touch-action: pan-y; } .embed.awake #print { touch-action: none; }

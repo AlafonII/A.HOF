@@ -209,7 +209,7 @@ export class Stage {
       this.back = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ uniforms: u, depthTest: false, depthWrite: false, vertexShader: 'void main() { gl_Position = vec4(position.xy, 1., 1.); }', fragmentShader: look + 'void main() { gl_FragColor = vec4(wall(vec3(1. - lit)), 1.); }' }));
       this.near = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, vertexShader: 'varying vec2 q; void main() { q = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
         fragmentShader: look + 'varying vec2 q; void main() { vec2 e = smoothstep(vec2(0.), vec2(.16), q) * smoothstep(vec2(0.), vec2(.16), 1. - q); gl_FragColor = vec4(wall(mix(vec3(1. - lit), texture2D(map, q).rgb, e.x * e.y)), 1.); }' }));
-      this.sheet = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ roughness: 0.95, transparent: true, color: '#d4d4d4' })); this.sheet.castShadow = true;
+      this.sheet = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ roughness: 0.95, transparent: true, color: '#e6e6e6' })); this.sheet.castShadow = true;
       this.back.frustumCulled = false; this.back.renderOrder = -9; this.near.renderOrder = -2; this.scene.add(this.back); this.root.add(this.near, this.sheet);
     }
     this.feed = wall.photo ? new CanvasTexture(wall.src) : new VideoTexture(wall.src); this.feed.colorSpace = NoColorSpace; this.feed.generateMipmaps = false; this.feed.minFilter = LinearFilter; this.feed.needsUpdate = true; this.wallU.t.value = this.feed;
