@@ -28,6 +28,15 @@ const wrapPi = (a) => {
 let uid = 1;
 export const node = (p, d = 1, s = 0, x = 0, y = 0) => ({ id: uid++, p, d, s, x, y, v: null });
 
+/* A poster lays drawings over each other. Each keeps to its own pegs: to it, the
+   others are not there. */
+const seen = new WeakMap();
+export function on(pegs, l) {
+  if (l === undefined) return pegs;
+  let m = seen.get(pegs); if (!m || m.n !== pegs.length) seen.set(pegs, (m = { n: pegs.length, gone: pegs.map((g) => Object.create(g, { off: { value: true } })) }));
+  return (m[l] ||= pegs.map((g, i) => (g.l === l ? g : m.gone[i])));
+}
+
 /* Effective peg radius: a free point inside a peg shrinks it, so a tangent
    always exists and the band stays on its side of the centre. */
 export function radii(pegs, nodes) {

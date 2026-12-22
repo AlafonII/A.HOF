@@ -1,7 +1,7 @@
 /* Pictures, vectors, loops. Everything is drawn again at full size. */
 import { SHEETS } from './compose.js';
-import { itemsOf } from './print.js';
-import { encode, morph, toSVG } from './doc.js';
+import { itemsOf, standing, posts } from './print.js';
+import { encode, morph, toSVG, toPDF } from './doc.js';
 
 /* on a phone the picture goes to the share sheet, where it can reach photos or a friend */
 export async function give(blob, ext) {
@@ -22,16 +22,19 @@ function shot(cv, s, area, o) {
   const { S, look, stage } = o, [x, y, w, h] = area, sheet = S.doc.sheet, c = cv.getContext('2d');
   const v = { k: cv.width / w, cx: x + w / 2, cy: y + h / 2, ox: cv.width / 2, oy: cv.height / 2, w: cv.width, h: cv.height };
   if (S.mat === 'print') {
-    c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = SHEETS[sheet].paper; c.fillRect(0, 0, cv.width, cv.height);
-    o.paintBoard(c, s, v, 1, sheet, 0);
+    // the sheet itself; in another shape, the sheet lying on the table
+    const L = o.leaf, k = v.k, X = (L[0] - x) * k, Y = (L[1] - y) * k, W = L[2] * k, H = L[3] * k;
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#E3E6E8'; c.fillRect(0, 0, cv.width, cv.height); c.fillStyle = SHEETS[sheet].paper;
+    if (S.shape) { c.shadowColor = 'rgb(20 24 28 / .3)'; c.shadowBlur = cv.width * 0.03; c.shadowOffsetY = cv.width * 0.012; } c.fillRect(X, Y, W, H); c.shadowColor = 'transparent';
+    c.beginPath(); c.rect(X, Y, W, H); c.clip(); o.paintBoard(c, s, v, 1, sheet, 0, null, 1, L); c.restore();
     return;
   }
   stage.resize(cv.width, cv.height, 1);
   stage.tilt = o.tilt || [0.5 + look.lean, 0.2 + look.spin]; stage.rise = 1;
   // one camera for the whole loop, wide enough for every board in it
-  if (!o.cam || o.cam.w !== cv.width) { Object.assign(stage.view, v); stage.stack(s.items, s.pegs); const p = cv.width * 0.05, q = cv.height * 0.05; o.cam = { ...v, ...stage.fit(stage.tilt, v, [p, q, cv.width - 2 * p, cv.height - 2 * q], o.outer, 99) }; }
+  if (!o.cam || o.cam.w !== cv.width) { Object.assign(stage.view, v); stage.stack(standing(s.items), posts(s.items, s.pegs)); const p = cv.width * 0.05, q = cv.height * 0.05; o.cam = { ...v, ...stage.fit(stage.tilt, v, [p, q, cv.width - 2 * p, cv.height - 2 * q], o.outer, 99) }; }
   Object.assign(stage.view, o.cam); stage.lit = S.mat === 'light' ? 1 : 0;
-  stage.aim(); stage.set({ items: s.items, pegs: s.pegs, sheet }); stage.render();
+  stage.aim(); stage.set({ items: standing(s.items), pegs: posts(s.items, s.pegs), sheet }); stage.render();
   c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(stage.r.domElement, 0, 0);
 }
 /* the same frame, exposed again and again until the shadows go soft. Slow phones stop sooner. */
@@ -47,8 +50,12 @@ const canvasFor = (area, long) => { const c = document.createElement('canvas'), 
 
 const cubic = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 /* the loop: boards morph into each other; a single board weaves itself, rests, and unravels */
-function loop(S) {
+function loop(S, pace) {
   const L = S.doc.boards, n = L.length;
+  if (n < 2 && S.mat === 'print' && S.doc.crop) { // pegs, cord, ink: the way it was made
+    const { each, gap } = pace(L[0].cords.length), into = 0.4 + (each + gap * (L[0].cords.length - 1)) / 1000, T = into + 2.2;
+    return { T, at(s) { const items = itemsOf(L[0]); items.forEach((it, i) => { const u = Math.max(0, Math.min(1, (s * 1000 - 300 - i * gap) / each)); if (u < 1) it.part = Math.max(0.0001, u); }); return { items, pegs: L[0].pegs }; } };
+  }
   if (n < 2) {
     const c = L[0].cords.length, into = 1 + c * 0.2, rest = 1.6, T = into + rest + 0.8;
     return { T, at(s) { const t = (s + into) % T, items = itemsOf(L[0]); items.forEach((it, i) => { const a = Math.max(0, Math.min(1, (t - i * 0.2) / 1)), b = Math.max(0, Math.min(1, (t - into - rest) / 0.7)); const p = cubic(a) * (1 - cubic(b)); if (p < 1) it.part = Math.max(0.001, p); }); return { items: items.filter((i) => i.part === undefined || i.part > 0.004), pegs: L[0].pegs }; } };
@@ -67,8 +74,9 @@ async function make(kind, o) {
   const { S, hint } = o;
   if (kind === 'file') return give(new Blob([JSON.stringify({ ahof: JSON.parse(encode(S.doc)), mat: S.mat })], { type: 'application/json' }), 'json');
   const b = S.doc.boards[S.at], all = kind === 'gif' || kind === 'video' ? S.doc.boards : [b], E = all.map((q) => o.extent(q));
-  o.outer = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))); const area = shaped(box(o.outer), S.shape);
-  if (kind === 'svg') { const said = await give(new Blob([toSVG(b, S.doc.sheet, area)], { type: 'image/svg+xml' }), 'svg'); return said && S.mat !== 'print' ? 'saved, as flat print' : said; }
+  o.outer = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))); const [lx, ly, lw, lh] = o.leaf, area = S.mat === 'print' ? shaped(S.shape ? [lx - lw * 0.09, ly - lh * 0.09, lw * 1.18, lh * 1.18] : o.leaf, S.shape) : shaped(box(o.outer), S.shape);
+  if (kind === 'svg') { const said = await give(new Blob([toSVG(b, S.doc.sheet, o.leaf)], { type: 'image/svg+xml' }), 'svg'); return said && S.mat !== 'print' ? 'saved, as flat print' : said; }
+  if (kind === 'pdf') { const t = toPDF(b, S.doc.sheet, o.leaf), said = await give(new Blob([t], { type: 'application/pdf' }), 'pdf'); return said === 'saved' ? 'saved, 50 \u00d7 70 cm' : said; }
   // a stage of its own, so the one on screen is left alone
   if (S.mat !== 'print') { await o.need3d(); o.stage = new window.AhofStage(document.createElement('canvas')); }
   try { return await render(kind, o, b, area); } finally { if (o.stage) o.stage.dispose(); }
@@ -81,7 +89,7 @@ async function render(kind, o, b, area) {
     if (o.stage && !(await expose(cv, o))) return 'stopped';
     return give(await new Promise((ok) => cv.toBlob(ok, 'image/png')), 'png');
   }
-  const L = loop(S), breathe = () => new Promise((ok) => setTimeout(ok));
+  const L = loop(S, o.pace), breathe = () => new Promise((ok) => setTimeout(ok));
   if (kind === 'gif') {
     const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
     const solid = S.mat !== 'print', cv = canvasFor(area, solid ? 600 : 720), g = GIFEncoder(), fps = solid ? 20 : 25, n = Math.round(L.T * fps), c = cv.getContext('2d', { willReadFrequently: true });

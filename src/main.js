@@ -1,6 +1,7 @@
 import * as band from './band.js';
-import { SHEETS, PLATES, PITCH, plate, weave, cord } from './compose.js';
-import { paintArt, paintPegs, itemsOf } from './print.js';
+import { SHEETS, PLATES, PITCH, plate, board, weave, cord } from './compose.js';
+import { paintArt, paintPegs, paintNear, paintMaking, itemsOf, stand, standing, posts } from './print.js';
+import { numbered, repaper, place, PIECES, INK } from './poster.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
 import { write, lines, clean } from './letters.js';
 import * as sound from './sound.js';
@@ -22,6 +23,7 @@ const S = {
   live: null, ghosts: [], tasks: [], hot: new Set(), play: null, tempo: 1, shape: 0, path: [], key: null, touched: false, later: null,
 };
 const B = () => S.doc.boards[S.at];
+const pegsOf = (c, b = B()) => band.on(b.pegs, c.l); // the pegs this cord knows about
 const view = { k: 1, cx: 0, cy: 0, ox: 0, oy: 0, w: 1, h: 1 };
 const look = { rise: 0, lit: 0, px: 0, py: 0, tx: 0, ty: 0, spin: 0, lean: 0, zoom: 1, dx: 0, dy: 0 };
 let stage = null, stageLoading = null, dpr = 1, dirty = true, geo = true, fit = true, lastMove = performance.now();
@@ -67,12 +69,19 @@ function margins(w, h, sheet) {
   const wide = w >= 2200 ? 420 : side;
   return [80, wide, 100, w >= 1200 ? wide : Math.max(150, w * 0.15)]; // even on both sides, so the board sits in the middle of the page
 }
-function bounds(b = B()) {
-  const { cols, rows } = S.doc, P = b.pegs;
+function bounds(b = B(), doc = S.doc) {
+  const { cols, rows, crop } = doc, P = b.pegs;
   if (cols) return [0, 0, (cols - 1) * PITCH, (rows - 1) * PITCH];
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-  for (const g of P) { x0 = Math.min(x0, g.x); x1 = Math.max(x1, g.x); y0 = Math.min(y0, g.y); y1 = Math.max(y1, g.y); }
+  for (const g of P) { const e = crop ? g.r - b.r : 0; x0 = Math.min(x0, g.x - e); x1 = Math.max(x1, g.x + e); y0 = Math.min(y0, g.y - e); y1 = Math.max(y1, g.y + e); }
   return [x0, y0, x1, y1];
+}
+/* The sheet it is printed on: always 5 by 7, standing or lying, with air around the
+   drawing. A poster brings its own, and runs off it. */
+export function leaf(doc = S.doc) {
+  if (doc.crop) { const [x, y, w, h = w * 1.4] = doc.crop; return [x, y, w, h]; }
+  const E = doc.boards.map((b) => extent(b, doc)), [x0, y0, x1, y1] = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))), w = x1 - x0, h = y1 - y0, m = Math.max(w, h) * 0.07, r = w > h ? 1.4 : 1 / 1.4, W = Math.max(w + 2 * m, (h + 2 * m) * r);
+  return [(x0 + x1 - W) / 2, (y0 + y1 - W / r) / 2, W, W / r];
 }
 function frameView() {
   const tight = small() && !(innerHeight < 520 && innerWidth > innerHeight), sheet = tight && app.classList.contains('editing');
@@ -81,9 +90,9 @@ function frameView() {
   dpr = Math.min(2, devicePixelRatio || 1);
   if (S.wall) { const b = $('#bar').getBoundingClientRect(), wide = innerWidth > innerHeight, W = wide ? innerWidth - b.width : innerWidth, H = wide ? innerHeight : Math.round(innerHeight - b.height); sc.style.width = W + 'px'; sc.style.height = H + 'px'; stage.resize(W, H, dpr); const [x0, y0, x1, y1] = extent(); Object.assign(view, { w: W, h: H, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 }); view.base = null; return; }
   if (pc.width !== Math.round(w * dpr) || pc.height !== Math.round(h * dpr)) { oc.width = pc.width = Math.round(w * dpr); oc.height = pc.height = Math.round(h * dpr); if (stage) stage.resize(w, h, dpr); }
-  const pad = margins(w, h, sheet);
+  const pad = margins(w, h, sheet); if (small()) { const c = getComputedStyle($('#insets')); pad[0] += parseFloat(c.paddingTop) || 0; if (!sheet) pad[2] += parseFloat(c.paddingBottom) || 0; }
   const was = S.soft && view.base ? { ...view } : null; S.soft = false;
-  const [x0, y0, x1, y1] = extent(), aw = Math.max(40, w - pad[1] - pad[3]), ah = Math.max(40, h - pad[0] - pad[2]);
+  const [lx, ly, lw, lh] = leaf(), [x0, y0, x1, y1] = [lx, ly, lx + lw, ly + lh], aw = Math.max(40, w - pad[1] - pad[3]), ah = Math.max(40, h - pad[0] - pad[2]);
   const k = Math.min(aw / (x1 - x0), ah / (y1 - y0), 2.1);
   view.area = [pad[3], pad[0], aw, ah];
   Object.assign(view, { w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k, ox: pad[3] + aw / 2, oy: pad[0] + ah / 2 });
@@ -110,9 +119,9 @@ function zoomAt(f, x, y) {
   look.dx = (x - mx) * (1 - g) + look.dx * g; look.dy = (y - my) * (1 - g) + look.dy * g; look.zoom = z; zoomed();
 }
 /* the board with its cords and echoes: what has to fit */
-function extent(b = B()) {
+function extent(b = B(), doc = S.doc) {
   let wide = 24, echo = 0; for (const c of b.cords) { if (c.style !== 'solid') wide = Math.max(wide, c.w); echo = Math.max(echo, c.echo); }
-  const [x0, y0, x1, y1] = bounds(b), m = b.r + wide / 2 + 6; return [x0 - m - echo * 11, y0 - m, x1 + m, y1 + m + echo * 13];
+  const [x0, y0, x1, y1] = bounds(b, doc), m = b.r + wide / 2 + 6; return [x0 - m - echo * 11, y0 - m, x1 + m, y1 + m + echo * 13];
 }
 /* the standing board, seen from where it is now, fills the same rectangle */
 function fit3d(tilt) {
@@ -149,7 +158,7 @@ function kick(n, L, a, at = 0.5, dir = 1) {
 function ring(c, a = 8, loud = 0.5) {
   if (calm.matches) a = 0;
   if (!c.nodes.length || c.style === 'solid') return;
-  const spans = band.outline(c.nodes, true, B().pegs).filter((s) => s.t === 'L' && s.L > 12);
+  const spans = band.outline(c.nodes, true, pegsOf(c)).filter((s) => s.t === 'L' && s.L > 12);
   spans.forEach((s, i) => kick(s.n, s.L, a * (0.5 + Math.random() * 0.5), 0.3 + Math.random() * 0.4, i % 2 ? 1 : -1));
   spans.sort((p, q) => q.L - p.L).slice(0, 3).forEach((s, i) => sound.pluck(s.L, loud * (1 - i * 0.2), pan((s.x0 + s.x1) / 2), S.mat, i * 0.045));
 }
@@ -169,7 +178,7 @@ function vibrate(dt) {
 }
 function tapString(p, slop) {
   const hit = cordAt(p, slop); if (!hit || !hit.n) return;
-  const s = band.outline(hit.c.nodes, true, B().pegs).filter((q) => q.t === 'L' && q.L > 14).sort((a, b) => (b.n === hit.n) - (a.n === hit.n) || b.L - a.L)[0]; if (!s) return;
+  const s = band.outline(hit.c.nodes, true, pegsOf(hit.c)).filter((q) => q.t === 'L' && q.L > 14).sort((a, b) => (b.n === hit.n) - (a.n === hit.n) || b.L - a.L)[0]; if (!s) return;
   kick(s.n, s.L, 11, 0.5, 1); sound.pluck(s.L, 0.55, pan(p.x), S.mat); touch();
 }
 const ampOf = (c) => { let a = 0; for (const n of c.nodes) if (n.v) a = Math.max(a, Math.hypot(n.v.x, n.v.u)); return a; };
@@ -179,9 +188,9 @@ function strum(p, q, t, gentle, speed) {
   const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
   if (!(d >= (gentle ? 7 : 0.5) && d < 600)) return;
   for (const c of B().cords) {
-    if (c.hide || c.style === 'solid' || c.closed === false || c.busy) continue;
-    for (const s of band.outline(c.nodes, true, B().pegs)) {
-      if (s.t !== 'L' || s.L < 14 || (s.n.hit && t - s.n.hit < 70)) continue;
+    if (c.hide || c.style === 'solid' || c.closed === false || c.busy || c.part !== undefined) continue;
+    for (const s of band.outline(c.nodes, true, pegsOf(c))) {
+      if (s.t !== 'L' || s.L < 14 || (s.n.p >= 0 && B().pegs[s.n.p].r === 1) || (s.n.hit && t - s.n.hit < 70)) continue;
       const ex = s.x1 - s.x0, ey = s.y1 - s.y0, D = dx * ey - dy * ex;
       if (Math.abs(D) < 1e-6) continue;
       const u = ((s.x0 - p.x) * ey - (s.y0 - p.y) * ex) / D, v = ((s.x0 - p.x) * dy - (s.y0 - p.y) * dx) / D;
@@ -199,8 +208,8 @@ function cordAt(p, slop) {
   const L = B().cords;
   for (let i = L.length - 1; i >= 0; i--) {
     const c = L[i]; if (c.hide || c.closed === false) continue;
-    let best = null, bd = (c.style === 'solid' ? 0 : c.w / 2) + slop;
-    for (const s of band.outline(c.nodes, true, B().pegs)) {
+    const inked = c.style === 'solid' || (c.style === 'shape' && S.mat === 'print'); let best = null, bd = (inked ? 0 : c.w / 2) + slop;
+    for (const s of band.outline(c.nodes, true, pegsOf(c))) {
       if (s.t === 'L') {
         const ux = Math.cos(s.th), uy = Math.sin(s.th), a = Math.max(0, Math.min(s.L, (p.x - s.x0) * ux + (p.y - s.y0) * uy));
         const d = Math.hypot(p.x - s.x0 - ux * a, p.y - s.y0 - uy * a);
@@ -212,16 +221,17 @@ function cordAt(p, slop) {
       }
     }
     if (best) return best;
-    if (c.style === 'solid') { const P = new Path2D(); const segs = band.outline(c.nodes, true, B().pegs); if (segs.length) { trace(P, segs); px.setTransform(1, 0, 0, 1, 0, 0); if (px.isPointInPath(P, p.x, p.y)) return { c, n: null }; } }
+    if (inked) { const P = new Path2D(); const segs = band.outline(c.nodes, true, pegsOf(c)); if (segs.length) { trace(P, segs); px.setTransform(1, 0, 0, 1, 0, 0); if (px.isPointInPath(P, p.x, p.y)) return { c, n: null }; } }
   }
   return null;
 }
-function pegAt(p) { const P = B().pegs; for (let i = 0; i < P.length; i++) if (!P[i].off && Math.hypot(p.x - P[i].x, p.y - P[i].y) < Math.max(14, P[i].r)) return i; return -1; }
+/* on a poster only the pegs of the piece in hand count */
+function pegAt(p, l = null) { const P = B().pegs; for (let i = 0; i < P.length; i++) if (!P[i].off && (l === null || P[i].l === l) && Math.hypot(p.x - P[i].x, p.y - P[i].y) < Math.max(14, P[i].r)) return i; return -1; }
 
 /* ---- letting a cord go: it snaps tight over a few frames, then rings ---- */
 function letGo(c, done, path) {
   c.busy = true;
-  const b = B(), pegs = b.pegs;
+  const b = B(), pegs = pegsOf(c, b);
   S.tasks.push((dt = 0.016) => {
     let more = true;
     for (let i = 0, n = Math.max(1, Math.round(dt * 540)); i < n && more; i++) more = band.releaseStep(c.nodes, pegs);
@@ -245,10 +255,10 @@ function rescue(c, path, pegs) {
   if (list.length) c.nodes = band.around(list, pegs);
 }
 function cutsSomething(c, b) {
-  const poly = band.outline(c.nodes, true, b.pegs), i = b.cords.indexOf(c), P = new Path2D(); trace(P, poly);
+  const poly = band.outline(c.nodes, true, pegsOf(c, b)), i = b.cords.indexOf(c), P = new Path2D(); trace(P, poly);
   px.setTransform(1, 0, 0, 1, 0, 0);
   return b.cords.slice(0, i).some((q) => {
-    const segs = band.outline(q.nodes, true, b.pegs); if (q.neg || !segs.length) return false;
+    const segs = band.outline(q.nodes, true, pegsOf(q, b)); if (q.neg || !segs.length) return false;
     const Q = new Path2D(); trace(Q, segs);
     const pts = (L) => L.flatMap((s) => (s.t === 'L' ? [0.2, 0.5, 0.8].map((t) => [s.x0 + (s.x1 - s.x0) * t, s.y0 + (s.y1 - s.y0) * t]) : [[s.x + s.r * Math.cos(s.a0 + s.da / 2), s.y + s.r * Math.sin(s.a0 + s.da / 2)]]));
     return pts(segs).some(([x, y]) => px.isPointInPath(P, x, y)) || (q.style === 'solid' && pts(poly).some(([x, y]) => px.isPointInPath(Q, x, y)));
@@ -284,19 +294,22 @@ pc.addEventListener('pointerdown', (e) => {
   try { pc.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
   hold = { z: ((stage && stage.top) || 0) * 0.55, id: e.pointerId, p, x: e.clientX, y: e.clientY, far: false, run: 0, touch: e.pointerType === 'touch', pen: [e.clientX, e.clientY], t: performance.now(), b: B() };
   if (e.button === 2 || (look.rise > 0.5 && S.tool !== 'pluck' && paperHit(p))) { hold.kind = 'orbit'; if (S.tool === 'move') pick(null); return; }
+  if (S.sel && grip && Math.hypot(e.clientX - grip[0], e.clientY - grip[1]) < (hold.touch ? 28 : 16)) { const G = pegsIn(S.sel), c = middle(G); hold.kind = 'size'; hold.g0 = G.map((g) => ({ g, x: g.x - c[0], y: g.y - c[1], r: g.r })); hold.mid = c; hold.from = [p.x - c[0], p.y - c[1]]; app.classList.add('held'); return; }
   if (S.tool === 'draw') {
     settle(); hold.path = [p]; if (S.sel) pick(null);
     // never start exactly on a peg's centre: the side would be a coin toss
     const g = pegAt(p); let s = { x: p.x, y: p.y };
     if (g >= 0) { const q = B().pegs[g], d = Math.hypot(p.x - q.x, p.y - q.y), m = q.r * 0.3; if (d < m) s = d < 0.5 ? { x: q.x - m, y: q.y - m * 0.2 } : { x: q.x + ((p.x - q.x) / d) * m, y: q.y + ((p.y - q.y) / d) * m }; }
     const a = band.node(-1, 1, 0, s.x, s.y), b = band.node(-1, 1, 0, s.x + 0.01, s.y);
-    const c = cord([a, b], { ...S.next }); if (c.neg) c.style = 'solid';
+    const c = cord([a, b], { ...S.next }); if (c.neg || c.style === 'shape') c.style = 'solid'; if (c.flip && !S.doc.crop) c.flip = undefined;
     c.closed = false; hold.kind = 'draw'; hold.c = c; hold.end = b; S.live = c;
   } else if (S.tool === 'move') {
     const slop = e.pointerType === 'mouse' ? 4 / view.k : 12 / view.k;
-    const hit = cordAt(p, slop), g = pegAt(p);
-    const deep = g >= 0 && Math.hypot(p.x - B().pegs[g].x, p.y - B().pegs[g].y) < B().pegs[g].r * 0.62;
-    if (g >= 0 && (deep || !hit || !hit.n)) { hold.kind = 'peg'; hold.g = g; hold.dx = B().pegs[g].x - p.x; hold.dy = B().pegs[g].y - p.y; S.hot.add(g); hold.also = hit; }
+    const type = S.doc.crop && S.mat === 'print', hit = cordAt(p, type ? slop / 2 : slop), g = type ? (hit ? pegAt(p, hit.c.l) : -1) : pegAt(p);
+    const deep = g >= 0 && Math.hypot(p.x - B().pegs[g].x, p.y - B().pegs[g].y) < B().pegs[g].r * (type ? 0.36 : 0.62), alone = hit && hit.c.nodes.length < 2;
+    if (type && hit && hit.c.l !== undefined && (alone || (!deep && !hit.n))) { hold.kind = 'letter'; hold.l = hit.c.l; hold.c0 = hit.c; } // take hold of the ink: the whole letter comes along
+    else if (type && g < 0 && !hit) { hold.kind = 'orbit'; pick(null); }
+    else if (g >= 0 && (deep || !hit || !hit.n)) { hold.kind = 'peg'; hold.g = g; hold.dx = B().pegs[g].x - p.x; hold.dy = B().pegs[g].y - p.y; S.hot.add(g); hold.also = hit; }
     else if (hit) { hold.kind = 'cord'; hold.hit = hit; pick(hit.c); }
     else { hold.kind = 'orbit'; pick(null); }
   } else hold.kind = 'pluck';
@@ -334,10 +347,13 @@ pc.addEventListener('pointermove', (e) => {
       // every peg it catches answers: a ring, a tick, and the note of the span it just made
       for (const i of hot) if (!S.hot.has(i)) { S.rings.push({ g: P[i], t }); if (hold.touch) navigator.vibrate?.(8); const g = hold.last ?? P[i]; sound.pluck(Math.max(60, Math.hypot(g.x - P[i].x, g.y - P[i].y)), c.nodes.length > n ? 0.3 : 0.15, pan(p.x), S.mat); hold.last = P[i]; }
       S.hot = hot; touch();
+    } else if (hold.kind === 'size' && hold.far) { resize(hold, p); touch();
+    } else if (hold.kind === 'letter' && hold.far) { const [X, Y, w, h] = leaf(), G = pegsIn(hold.c0), c = middle(G), f = hold.free || (hold.free = [...c]); f[0] += p.x - prev.x; f[1] += p.y - prev.y;
+      const to = snapped(hold.c0, G, [Math.max(X, Math.min(X + w, f[0])), Math.max(Y, Math.min(Y + h, f[1]))]), dx = to[0] - c[0], dy = to[1] - c[1]; for (const g of G) { g.x += dx; g.y += dy; } touch();
     } else if (hold.kind === 'peg' && hold.far) { movePeg(hold.g, p.x + hold.dx, p.y + hold.dy); touch(); }
     else if (hold.kind === 'cord' && hold.far) {
       if (!hold.f) grab(p);
-      if (hold.f) { band.moveFree(hold.hit.c.nodes, true, hold.f, p.x, p.y, B().pegs); touch(); }
+      if (hold.f) { band.moveFree(hold.hit.c.nodes, true, hold.f, p.x, p.y, pegsOf(hold.hit.c)); touch(); }
     } else if (hold.kind === 'pluck') { const gap = Math.max(1, q.timeStamp - (hold.at ?? q.timeStamp - 8)), v = Math.hypot(p.sx - prev.sx, p.sy - prev.sy) / gap, f = 1 - Math.exp(-gap / 30); hold.at = q.timeStamp; hold.speed = (hold.speed ?? v) * (1 - f) + v * f; strum(prev, p, performance.now(), false, hold.speed); }
     prev = p;
   }
@@ -376,7 +392,46 @@ function grab(p) {
     const g = B().pegs[n.p], a = Math.atan2(p.y - g.y, p.x - g.x); q.x = g.x + g.r * 1.01 * Math.cos(a); q.y = g.y + g.r * 1.01 * Math.sin(a);
     c.nodes.splice(i + 1, 0, q, rest);
   }
-  hold.f = q; band.solve(c.nodes, true, B().pegs);
+  hold.f = q; band.solve(c.nodes, true, pegsOf(c));
+}
+
+/* a piece is its pegs: move them all and it has moved, spread them and it has grown */
+let grip = null;
+const pegsIn = (c) => B().pegs.filter((g) => g.l === c.l && !g.off), middle = (G) => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const g of G) { x0 = Math.min(x0, g.x - g.r); x1 = Math.max(x1, g.x + g.r); y0 = Math.min(y0, g.y - g.r); y1 = Math.max(y1, g.y + g.r); } return [(x0 + x1) / 2, (y0 + y1) / 2]; };
+const boxIn = (G) => [Math.min(...G.map((g) => g.x - rim(g))), Math.min(...G.map((g) => g.y - rim(g))), Math.max(...G.map((g) => g.x + rim(g))), Math.max(...G.map((g) => g.y + rim(g)))], rim = (g) => (g.r < 1.5 ? 0 : g.r);
+/* the lines a piece likes to stop on: the edges and the middle of the sheet, and of the other pieces */
+function rails(c) {
+  const [X, Y, w, h] = leaf(), at = [[X, X + w / 2, X + w], [Y, Y + h / 2, Y + h]];
+  for (const l of new Set(B().cords.map((q) => q.l))) if (l !== undefined && l !== c.l) { const G = B().pegs.filter((g) => g.l === l && !g.off); if (!G.length) continue; const b = boxIn(G); at[0].push(b[0], (b[0] + b[2]) / 2, b[2]); at[1].push(b[1], (b[1] + b[3]) / 2, b[3]); }
+  return at;
+}
+function snapped(c, G, to) {
+  const at = rails(c), b = boxIn(G), m = middle(G), near = 7 / view.k; S.snap = [null, null];
+  return to.map((v, i) => { let best = near, d = 0; for (const e of [(b[i] + b[i + 2]) / 2, b[i], b[i + 2]]) for (const q of at[i]) { const o = q - (e - m[i] + v); if (Math.abs(o) < best - 0.01) { best = Math.abs(o); d = o; S.snap[i] = q; } } return v + d; });
+}
+function resize(h, p) {
+  const far = Math.max(...h.g0.map((q) => Math.hypot(q.x, q.y) + q.r)), was = Math.hypot(...h.from) || 1; let k = Math.hypot(p.x - h.mid[0], p.y - h.mid[1]) / was, a = Math.atan2(p.y - h.mid[1], p.x - h.mid[0]) - Math.atan2(h.from[1], h.from[0]);
+  k = Math.max(26 / far, Math.min(1500 / far, k)); const step = Math.PI / 12, near = Math.round(a / step) * step; if (Math.abs(a - near) < 0.06) a = near; // it likes to stop every fifteen degrees
+  shapeTo(h.g0, h.mid, k, a); S.snap = [null, null];
+  // an edge that nearly touches something, touches it
+  const c = S.sel, at = rails(c), b = boxIn(pegsIn(c)); let best = 7 / view.k, to = 1, on = null;
+  for (const i of [0, 1]) for (const e of [b[i], b[i + 2]]) for (const q of at[i]) { const o = Math.abs(q - e), n = (q - h.mid[i]) / (e - h.mid[i]); if (o < best && n > 0.5 && n < 2) { best = o; to = n; on = [i, q]; } }
+  if (on) { shapeTo(h.g0, h.mid, k * to, a); S.snap[on[0]] = on[1]; }
+}
+function shapeTo(G, [mx, my], k, a) {
+  const c = Math.cos(a), s = Math.sin(a); for (const q of G) { q.g.x = mx + (q.x * c - q.y * s) * k; q.g.y = my + (q.x * s + q.y * c) * k; if (q.r > 1.5) q.g.r = Math.max(2, q.r * k); }
+  for (const l of new Set(G.map((q) => q.g.l))) for (const q of B().cords) if (q.l === l) band.solve(q.nodes, true, pegsOf(q));
+}
+function turnPiece(by = Math.PI / 4) {
+  const c = S.sel; if (!c || c.l === undefined) return; settle(); const G = pegsIn(c), m = middle(G), g0 = G.map((g) => ({ g, x: g.x - m[0], y: g.y - m[1], r: g.r })), t0 = performance.now();
+  S.tasks.push(() => { const u = S.rush || calm.matches ? 1 : Math.min(1, (performance.now() - t0) / 260); shapeTo(g0, m, 1, by * (1 - (1 - u) ** 3)); touch(); if (u < 1) return true; commit(); return false; });
+}
+/* a new piece on the sheet. A drawing without a sheet of its own gets one. */
+function addPiece(kind, at) {
+  settle(); stop(); if (S.word) unsay(); if (S.mat !== 'print') setMat('print'); if (!S.doc.crop) S.doc.crop = leaf();
+  const [X, Y, w, h] = leaf(), k = w / 1000, n = S.next, dark = INK[S.doc.sheet], near = at || [X + w / 2 + (Math.random() - 0.5) * 120 * k, Y + h / 2 + (Math.random() - 0.5) * 160 * k];
+  const c = place(B(), kind, near[0], near[1], { disc: 190, half: 250, quarter: 340, leaf: 270, wedge: 210, block: 170, bar: 260 }[kind] * k, 0, { ink: n.ink, ...(n.flip ? { flip: true } : n.neg ? { neg: true } : {}), ...(n.style === 'ripple' ? { style: 'ripple', w: 24 } : {}) });
+  setHand('move'); S.tool = 'move'; S.p = null; pick(c); if (!at) { c.part = calm.matches ? undefined : 0; c.born = performance.now(); c.each = 900; c.even = true; if (!calm.matches) watch([c]); commit(); } touch(); return c;
 }
 
 function movePeg(i, x, y) {
@@ -385,11 +440,11 @@ function movePeg(i, x, y) {
   for (let guard = 0; guard < 400; guard++) {
     const dx = x - g.x, dy = y - g.y, L = Math.hypot(dx, dy); if (L < 0.05) break;
     const k = Math.min(1, 3 / L); let nx = g.x + dx * k, ny = g.y + dy * k;
-    for (let r = 0; r < 3; r++) P.forEach((q, j) => { if (j === i || q.off) return; const ex = nx - q.x, ey = ny - q.y, D = Math.hypot(ex, ey) || 1, m = q.r + g.r + 5; if (D < m) { nx = q.x + (ex / D) * m; ny = q.y + (ey / D) * m; } });
+    for (let r = 0; r < 3; r++) P.forEach((q, j) => { if (j === i || q.off || q.l !== g.l) return; const ex = nx - q.x, ey = ny - q.y, D = Math.hypot(ex, ey) || 1, m = q.r + g.r + 5; if (D < m) { nx = q.x + (ex / D) * m; ny = q.y + (ey / D) * m; } });
     if (Math.hypot(nx - g.x, ny - g.y) < 0.02) break;
-    if (P.some((q, j) => j !== i && !q.off && Math.hypot(nx - q.x, ny - q.y) < q.r + g.r + 3)) break;
+    if (P.some((q, j) => j !== i && !q.off && q.l === g.l && Math.hypot(nx - q.x, ny - q.y) < q.r + g.r + 3)) break;
     g.x = nx; g.y = ny;
-    for (const c of B().cords) band.solve(c.nodes, c.closed !== false, P);
+    for (const c of B().cords) if (c.l === undefined || c.l === g.l) band.solve(c.nodes, c.closed !== false, pegsOf(c));
     if (k === 1) break;
   }
 }
@@ -398,7 +453,7 @@ function lift(e) { fingers.delete(e.pointerId); if (fingers.size < 2) { if (pinc
 function release(e) {
   lift(e);
   if (!hold || e.pointerId !== hold.id) return;
-  const h = hold; hold = null; app.classList.remove('held'); S.hot = new Set();
+  const h = hold; hold = null; S.snap = null; app.classList.remove('held'); S.hot = new Set();
   if (!h.far && e.type === 'pointerup') { const t = performance.now(); if (t - tap < 320 && (h.kind === 'orbit' || (paperHit(h.p) && look.zoom > 1))) straighten(); tap = t; }
   if (S.want) { const m = S.want; S.want = null; setMat(m); }
   if (h.kind === 'orbit' && h.far && look.rise > 0.5) coast(performance.now() - lastMove < 90 ? h.v : undefined);
@@ -415,6 +470,9 @@ function release(e) {
       band.close(c.nodes, B().pegs); c.closed = undefined;
       letGo(c, commit, h.path); return false;
     });
+  } else if (h.kind === 'size') { if (h.far) commit();
+  } else if (h.kind === 'letter') {
+    pick(h.c0); if (h.far) commit();
   } else if (h.kind === 'peg') {
     if (h.far) { for (const c of B().cords) if (c.nodes.some((n) => n.p === h.g)) ring(c, 7, 0.4); commit(); }
     else { pick(h.also && h.also.c); }
@@ -428,7 +486,7 @@ function cancel() {
   const h = hold; hold = null; S.hot = new Set(); app.classList.remove('held');
   S.live = null; S.want = null;
   // put everything back as it was
-  if (h.far && (h.kind === 'draw' || h.kind === 'cord' || h.kind === 'peg')) { const at = S.at; S.doc = decode(now); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null; ui(); }
+  if (h.far && (h.kind === 'draw' || h.kind === 'cord' || h.kind === 'peg' || h.kind === 'letter' || h.kind === 'size')) { const at = S.at; S.doc = decode(now); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null; ui(); }
   touch();
 }
 pc.addEventListener('pointerup', release);
@@ -458,7 +516,7 @@ pc.addEventListener('dblclick', (e) => {
   if (g >= 0) {
     if (P.filter((q) => !q.off).length < 3) return;
     const hit = B().cords.filter((c) => c.nodes.some((n) => n.p === g));
-    for (const c of hit) band.loosen(c.nodes, g, P);
+    for (const c of hit) band.loosen(c.nodes, g, pegsOf(c));
     P[g].off = true;
     let left = hit.length; if (!left) commit(); else hit.forEach((c) => letGo(c, () => --left || commit()));
   } else if (!cordAt(p, 4 / view.k)) {
@@ -466,43 +524,64 @@ pc.addEventListener('dblclick', (e) => {
     if (r < 6) return;
     const back = P.findIndex((q) => q.off && Math.hypot(p.x - q.x, p.y - q.y) < 45);
     if (back >= 0) { P[back].off = undefined; P[back].r = r; P[back].x = p.x; P[back].y = p.y; } else P.push({ x: Math.round(p.x), y: Math.round(p.y), r: Math.round(r * 10) / 10 });
-    for (const c of B().cords) band.solve(c.nodes, true, P);
+    for (const c of B().cords) band.solve(c.nodes, true, pegsOf(c));
     commit();
   }
   touch();
 });
 
 /* ---- bringing in a whole new drawing: the old one unravels, the new one weaves itself ---- */
-function enter(doc, auto) {
+function enter(doc, auto) { if (S.next.style === 'line' && arguments[0].crop) S.next.style = 'solid';
   unsay();
   hint(''); if (S.doc) { settle(); stop(); }
-  if (S.doc && !calm.matches) S.ghosts = itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
+  if (doc.crop && S.doc && S.mat === 'print') turnSheet();
+  else if (S.doc && !calm.matches) S.ghosts = itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
   S.doc = doc; S.at = 0; S.sel = null; fit = true; look.zoom = 1;
+  if (doc.crop) { setHand('move'); if (S.mat === 'print') return ink(); } else if (S.tool === 'move' && !S.chose) setHand('draw');
   weaveIn();
   if (auto && doc.boards.length > 1 && !calm.matches) S.later = setTimeout(play, 1500);
 }
+const setHand = (t) => { if (!S.chose) { S.tool = t; S.sel = null; } };
+/* a new sheet slides over the old one, blank */
+function turnSheet() {
+  if (calm.matches || look.rise > 0 || !view.base) return;
+  const c = S.under || document.createElement('canvas'); c.width = pc.width; c.height = pc.height; c.getContext('2d').drawImage(pc, 0, 0); S.under = c; look.slide = 1; const t0 = performance.now();
+  S.tasks.push(() => { const u = S.rush ? 1 : Math.min(1, (performance.now() - t0) / 380); look.slide = (1 - u) ** 3; touch(); if (u < 1) return true; S.under = null; return false; });
+}
+/* how fast: one shape at a time, and never a long wait */
+const pace = (n, slow) => (slow ? { each: 1500, gap: Math.min(900, 9000 / n) } : { each: 1000, gap: Math.min(420, 1500 / n) });
+function ink(slow, wait = S.under ? 330 : 420) {
+  const L = B().cords, { each, gap } = pace(L.length, slow); if (calm.matches && !slow) return touch();
+  const t0 = performance.now() + wait; L.forEach((c, i) => { c.part = 0; c.born = t0 + i * gap; c.each = each; c.even = true; }); watch(L);
+}
+/* the poster on screen, made again, slowly enough to follow */
+function remake() { settle(); stop(); pick(null); if (S.mat !== 'print') { setMat('print'); setTimeout(() => ink(true), 950); } else ink(true, 200); }
 function weaveIn(list = B().cords, wait = 120, each = Math.min(1150, 600 + list.length * 90), gap = 190) {
   if (calm.matches) return touch();
-  const t0 = performance.now() + wait; list.forEach((c, i) => { c.part = 0; c.born = t0 + i * gap; c.each = each; });
+  const t0 = performance.now() + wait; list.forEach((c, i) => { c.part = 0; c.born = t0 + i * gap; c.each = each; c.even = false; }); watch(list);
+}
+function watch(list) {
   S.tasks.push(() => {
     const t = performance.now(); let more = false;
     for (const c of list) {
       if (c.part === undefined) continue;
       const u = Math.min(1, Math.max(0, (t - c.born) / c.each)), was = c.part;
-      c.part = u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
-      if (u >= 1) { c.part = undefined; if (was < 1) ring(c, 12, 0.6); } else more = true;
+      c.part = c.even ? u : u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
+      if (u >= 1) { c.part = undefined; if (was < 1 && !(S.mat === 'print' && S.doc.crop)) ring(c, 12, 0.6); } else more = true;
     }
     touch(); return more && !S.rush;
   });
 }
 
 /* ---- writing: a word, letter by letter, in whatever material is showing ---- */
-const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
+const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], cream: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
 const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
+/* the next poster: of your word, or of nothing in particular */
+function next() { settle(); stop(); if (S.sel) pick(null); const w = S.word; S.p = S.last = (S.p ?? S.last ?? -1) + 1; const was = say.value; enter(numbered(w, S.p)); if (w) { S.word = w; say.value = was; S.code = encode(S.doc); pill(); } colours(); commit(); ui(); hint(''); }
 function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
 const thumbs = matchMedia('(pointer: coarse)');
-function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : typed ? (thumbs.matches ? 'share' : 'copy link') : 'shuffle'; app.classList.toggle('typed', typed || app.classList.contains('writing')); }
+function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : typed && S.mat !== 'print' ? (thumbs.matches ? 'share' : 'copy link') : 'shuffle'; app.classList.toggle('typed', (typed && S.mat !== 'print') || app.classList.contains('writing')); }
 function spell(raw) {
   const t = clean(raw), had = S.word || '';
   if (t.trim() === had.trim()) return;
@@ -512,14 +591,16 @@ function spell(raw) {
   hands(); settle(); stop(); if (S.sel) pick(null);
   if (!S.before) S.before = encode(S.doc);
   if (!t.trim()) { S.doc = decode(S.before); S.at = Math.min(S.at, S.doc.boards.length - 1); S.word = null; S.soft = fit = true; later(true); touch(); return; }
-  const A = [...had].filter((c) => c !== ' '), Z = [...t].filter((c) => c !== ' '); let same = 0; while (same < A.length && A[same] === Z[same]) same++;
+  if (S.mat === 'print') { S.ghosts = []; S.p ??= 0; S.doc = numbered(t, S.p); S.at = 0; S.word = t; S.code = encode(S.doc); S.soft = fit = true; setHand('move'); colours(); later(true); return touch(); }
+  S.p = null; const A = [...had].filter((c) => c !== ' '), Z = [...t].filter((c) => c !== ' '); let same = 0; while (same < A.length && A[same] === Z[same]) same++;
   S.ghosts = []; S.doc = wordDoc(t, S.doc.sheet); S.at = 0; S.word = t; S.lines = lines(t, free()).join('/'); S.code = encode(S.doc); S.soft = fit = true;
   const on = [], next = []; for (const c of B().cords) { const t0 = young.get(name(c)); if (c.at >= same) next.push(c); else if (t0 !== undefined) on.push([c, t0]); }
   weaveIn(next, 0, 480, 70); if (on.length && !calm.matches) { weaveIn(on.map((q) => q[0]), 0, 480, 0); for (const [c, t0] of on) c.born = t0; } later(true); touch();
 }
 /* a link anyone can read: ?w=alex. A drawing that was changed since travels whole. */
 function linkTo() {
-  const base = location.href.split(/[?#]/)[0], w = S.word && encode(wordDoc(S.word, 'white')) === encode(S.doc) && S.word.trim();
+  const base = location.href.split(/[?#]/)[0]; if (S.doc.crop && S.p != null && encode(numbered(S.word, S.p)) === encode(S.doc)) return base + '?' + (S.word?.trim() ? 'w=' + encodeURIComponent(S.word.trim().toLowerCase()).replace(/%20/g, '+') + '&' : '') + 'p=' + S.p;
+  const w = S.word && encode(wordDoc(S.word, 'white')) === encode(S.doc) && S.word.trim();
   return w ? base + '?w=' + encodeURIComponent(w.toLowerCase()).replace(/%20/g, '+') : base + '#' + toHash(S.doc, S.mat);
 }
 async function send() {
@@ -534,7 +615,7 @@ function writing(on) {
 }
 /* the free space changed shape: break the lines again */
 function relay() {
-  if (!S.word || S.doc.boards.length > 1) return;
+  if (!S.word || S.doc.crop || S.doc.boards.length > 1) return;
   const L = lines(S.word, free()).join('/'); if (L === S.lines || now !== S.code) return;
   S.lines = L; S.doc = wordDoc(S.word, S.doc.sheet); S.code = now = encode(S.doc); S.soft = fit = true; keep(); touch();
 }
@@ -543,18 +624,19 @@ function relay() {
 function drawWall() {
   const w = S.wall; if (!w.at) w.hang(view.w, view.h);
   const s = scene(); stage.wall = w; Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy }); stage.rise = Math.max(0.04, look.rise);
-  if (geo) stage.stack(s.items.filter((i) => !i.c.hide && i.segs.length), s.pegs);
+  s.pegs = posts(s.items, s.pegs); s.items = standing(s.items);
+  if (geo) stage.stack(s.items, s.pegs);
   if (geo || stage.lit !== look.lit || stage.risen !== look.rise) { stage.lit = look.lit; stage.risen = look.rise; stage.set({ items: s.items, pegs: s.pegs, sheet: S.doc.sheet }); }
   stage.aim(); stage.render();
 }
-function poster() {
-  const [x0, y0, x1, y1] = extent(), m = 44, w = x1 - x0 + 2 * m, h = y1 - y0 + 2 * m, k = 2000 / Math.max(w, h), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; const x = c.getContext('2d');
+function onPaper() {
+  const [x0, y0, w, h] = leaf(), x1 = x0 + w, y1 = y0 + h, k = 2000 / Math.max(w, h), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; const x = c.getContext('2d');
   x.fillStyle = SHEETS[S.doc.sheet].paper; x.fillRect(0, 0, c.width, c.height); paintBoard(x, { items: itemsOf(B()), pegs: B().pegs }, { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: c.width / 2, oy: c.height / 2 }, 1, S.doc.sheet, 0); stage.paper(c, w, h);
 }
 const aim = (t, ms) => { const a = $('#aim'); clearTimeout(aim.t); a.textContent = t; a.classList.toggle('on', !!t); if (ms) aim.t = setTimeout(() => a.classList.remove('on'), ms); };
 async function hangUp() {
   if (S.wall || S.hanging) return; hands(); settle(); stop(); pick(null); closePops(); hint('');
-  const w = (S.hanging = new Wall({ size: () => { const [a, b, c, d] = extent(), m = S.mat === 'print' ? 130 : 0; return [c - a + m, d - b + m]; } })), cam = w.open(); // asked for right away: a phone only listens to a tap
+  const w = (S.hanging = new Wall({ size: () => { if (S.mat === 'print') return leaf().slice(2); const [a, b, c, d] = extent(); return [c - a, d - b]; } })), cam = w.open(); // asked for right away: a phone only listens to a tap
   app.classList.add('walled'); aim(''); setTimeout(() => { if (S.hanging === w && !S.wall && !$('#aim').textContent) aim('opening the camera'); }, 300); $('meta[name=theme-color]').content = '#08090A'; $('#shutter').focus({ focusVisible: false });
   try { history.pushState({ wall: 1 }, ''); S.stepped = true; } catch { /* a page that may not */ } // the phone's own back closes the camera, not the site
   try { await need3d(); } catch { takeDown(); return hint('no 3d on this device', 4000); }
@@ -562,7 +644,7 @@ async function hangUp() {
   if (S.hanging === w && !w.photo) begin(w);
 }
 function begin(w) {
-  S.wall = w; look.zoom = 1; stage.hang(w); poster(); fit = true; touch(); aim(w.photo ? 'drag, pinch, twist' : w.sense ? 'tap where you want it' : 'hold still, then drag it into place', 3600);
+  S.wall = w; look.zoom = 1; stage.hang(w); onPaper(); fit = true; touch(); aim(w.photo ? 'drag, pinch, twist' : w.sense ? 'tap where you want it' : 'hold still, then drag it into place', 3600);
   if (S.mat === 'print') { look.rise = go.rise.b = 0; } else if (!calm.matches) { go.rise = { a: 0, b: 1, t0: performance.now() + 250, d: 1250 }; look.rise = 0; if (S.mat === 'light') { look.lit = 0; aimAt('lit', 1, 420); go.lit.t0 += 1300; } }
 }
 function takeDown() {
@@ -684,19 +766,26 @@ function draw(t, dt) {
   const s = scene(t), flat = 1 - Math.min(1, Math.max(0, (look.rise - 0.02) / 0.2));
   if (stage && look.rise > 0) {
     const up = look.rise, w = Math.max(0, (up - 0.02) / 0.98), tall = small() && view.h > view.w, held = S.tilt ? 1 : 0, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
-    if (geo) stage.stack(s.items.filter((i) => !i.c.hide && i.segs.length), s.pegs);
+    s.up = standing(s.items); s.posts = posts(s.items, s.pegs); if (geo) stage.stack(s.up, s.posts);
     const q = glide([base[0] + look.lean, base[1] + look.spin], dt), z = look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2, mix = (a, b) => a + (b - a) * w;
     stage.tilt = [w * (base[0] + look.lean + look.py * (held ? 0.12 : -0.07)), w * (base[1] + look.spin + look.px * (held ? 0 : 0.07)), w * held * look.px * 0.34];
     stage.rise = Math.max(0.04, up);
     Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy, k: mix(view.base.k, q.k) * z, ox: mx + (mix(view.base.ox, q.ox) - mx) * z + look.dx, oy: my + (mix(view.base.oy, q.oy) - my) * z + look.dy });
     stage.aim();
-    if (geo || stage.lit !== look.lit) { stage.lit = look.lit; stage.set({ items: s.items, pegs: s.pegs, sheet: S.doc.sheet, hot: S.hot }); }
+    if (geo || stage.lit !== look.lit) { stage.lit = look.lit; stage.set({ items: s.up, pegs: s.posts, sheet: S.doc.sheet, hot: S.hot }); }
     stage.render();
   }
   pc.style.opacity = flat;
   if (flat > 0) {
-    px.setTransform(1, 0, 0, 1, 0, 0); px.fillStyle = SHEETS[S.doc.sheet].paper; px.fillRect(0, 0, pc.width, pc.height);
-    paintBoard(px, s, view, dpr, S.doc.sheet, 1, S.hot, look.ring);
+    // standing up, the sheet grows until it is the table
+    const u = Math.min(1, look.rise / 0.13), g = u * u * (3 - 2 * u), L = leaf(), k = view.k * dpr, W = pc.width, H = pc.height, mix = (a, b) => a + (b - a) * g, drop = (look.slide || 0) * H * 1.05;
+    const X = mix((L[0] - view.cx) * k + view.ox * dpr, 0), Y = mix((L[1] - view.cy) * k + view.oy * dpr, 0), w = mix(L[2] * k, W), h = mix(L[3] * k, H), kv = drop ? { ...view, oy: view.oy + drop / dpr } : view;
+    px.setTransform(1, 0, 0, 1, 0, 0); if (drop && S.under) px.drawImage(S.under, 0, 0, W, H); else { px.fillStyle = PAGE.paper; px.fillRect(0, 0, W, H); }
+    px.save(); px.fillStyle = SHEETS[S.doc.sheet].paper; if (g < 1) for (const [a, b, c] of [[0.16, 3, 1], [0.15, 34, 13]]) { px.shadowColor = `rgb(20 24 28 / ${a * (1 - g)})`; px.shadowBlur = b * dpr; px.shadowOffsetY = c * dpr; px.fillRect(X, Y + drop, w, h); }
+    px.shadowColor = 'transparent'; px.beginPath(); px.rect(X, Y + drop, w, h); px.clip(); px.fill();
+    paintBoard(px, s, kv, dpr, S.doc.sheet, S.doc.crop ? 0 : 1, S.hot, look.ring, L);
+    if (S.doc.crop && (look.ring > 0 || hold) && !(hold && (hold.kind === 'letter' || hold.kind === 'size'))) paintNear(px, S.tool === 'draw' ? s.pegs : s.pegs.map((g) => (g.l === undefined ? { ...g, off: true } : g)), hold ? toBoard(...hold.pen) : S.pen && toBoard(...S.pen), 190 / Math.max(0.4, view.k), S.tool === 'draw' ? 0.5 * look.ring : 0, S.hot, 1 / view.k);
+    px.restore();
   }
   guides(s);
 }
@@ -708,18 +797,28 @@ function guides(s) {
   const lines = [], dark = S.mat === 'light', ink = dark ? '#FAFCFD' : SHEETS[S.doc.sheet].ink, paper = dark ? '#08090A' : SHEETS[S.doc.sheet].paper;
   const draw = (pts, shut) => { ox.beginPath(); pts.forEach((p, i) => { if (!p[2]) ox[i && !pts[i - 1][2] ? 'lineTo' : 'moveTo'](p[0], p[1]); }); if (shut && !pts[0][2] && !pts[pts.length - 1][2]) ox.lineTo(pts[0][0], pts[0][1]); };
   const along = (c) => {
-    if (look.rise > 0.5 && stage) { const L = stage.line(c, s.pegs); return L && L.length ? L : null; }
+    if (look.rise > 0.5 && stage) { const L = stage.line(stand(c), s.pegs); return L && L.length ? L : null; }
     return flatLine(c);
   };
   const flatLine = (c) => { const it = s.items.find((i) => i.c === c); if (!it || !it.segs.length) return null; const P = []; for (const q of it.segs) { if (q.t === 'A') { const n = Math.max(2, Math.ceil(Math.abs(q.da) / 0.15)); for (let i = 0; i < n; i++) { const a = q.a0 + (q.da * i) / n; P.push([q.x + q.r * Math.cos(a), q.y + q.r * Math.sin(a)]); } } else P.push([q.x0, q.y0], [q.x1, q.y1]); } return P.map(([x, y]) => toScreen(x, y)); };
   let tag = null;
   if (S.sel) { const p = along(S.sel); if (p) { lines.push([p, true]); if (!hold) tag = p.filter((q) => !q[2]); } }
+  grip = null; const piece = S.sel && S.sel.l !== undefined; $('#turn').hidden = !piece;
   const el = $('#sel'); el.classList.toggle('on', !!(tag && tag.length));
   if (tag && tag.length) {
     // over the middle of the cord, or under it when there is no room above
     const xs = tag.map((q) => q[0]), ys = tag.map((q) => q[1]), half = el.offsetWidth / 2, tall = el.offsetHeight, gap = S.sel.w * view.k * 0.5 + 10;
     const x = (Math.min(...xs) + Math.max(...xs)) / 2, above = Math.min(...ys) - gap - tall, below = Math.min(Math.max(...ys) + gap, view.area[1] + view.area[3] - tall);
     el.style.transform = `translate(${Math.round(Math.max(half + 8, Math.min(view.w - half - 8, x)) - half)}px, ${Math.round(above < 56 ? below : above)}px)`;
+  }
+  if (piece && look.rise === 0 && (!hold || hold.kind === 'size') && S.sel.part === undefined) {
+    const G = pegsIn(S.sel), m = middle(G), tip = G.map((g) => { const x = g.x - m[0], y = g.y - m[1], d = Math.hypot(x, y); return [d + g.r + (x + y) * 0.02, d < 1 ? 1 : x, d < 1 ? 1 : y]; }).reduce((p, q) => (q[0] > p[0] ? q : p)), a = hold ? [toBoard(...hold.pen).x - m[0], toBoard(...hold.pen).y - m[1]] : [tip[1], tip[2]], e = Math.max(...G.map((g) => Math.hypot(g.x - m[0], g.y - m[1]) + g.r)), d = Math.hypot(...a) || 1; let q = toScreen(m[0] + (a[0] / d) * e, m[1] + (a[1] / d) * e), o = toScreen(...m);
+    const [ax, ay, aw, ah] = view.area; if (!hold) { q = [Math.max(16, Math.min(view.w - 16, q[0])), Math.max(16, Math.min(ay + ah + 20, q[1]))]; const n = Math.hypot(q[0] - o[0], q[1] - o[1]); if (n < 34) q = [o[0] + ((q[0] - o[0]) / n) * 34, o[1] + ((q[1] - o[1]) / n) * 34]; }
+    grip = q; ox.setTransform(dpr, 0, 0, dpr, 0, 0); ox.beginPath(); ox.arc(q[0], q[1], 8, 0, 7); ox.fillStyle = PAGE.ink; ox.fill(); ox.lineWidth = 2.5; ox.strokeStyle = '#fff'; ox.stroke();
+  }
+  if (S.snap && hold && (hold.kind === 'letter' || hold.kind === 'size')) {
+    const [X, Y, w, h] = leaf(); ox.setTransform(dpr, 0, 0, dpr, 0, 0);
+    S.snap.forEach((v, i) => { if (v === null) return; const a = i ? toScreen(X, v) : toScreen(v, Y), b = i ? toScreen(X + w, v) : toScreen(v, Y + h); for (const [lw, col] of [[3, 'rgba(255,255,255,.75)'], [1, PAGE.ink]]) { ox.beginPath(); ox.moveTo(...a); ox.lineTo(...b); ox.lineWidth = lw; ox.strokeStyle = col; ox.stroke(); } });
   }
   if (hold && hold.kind === 'draw' && hold.far && hold.c) {
     const a = hold.c.nodes[0], b = hold.end; lines.push([[toScreen(a.x, a.y, 0), toScreen(b.x, b.y, 0)], false, 0.55]);
@@ -751,7 +850,7 @@ function guides(s) {
     ox.beginPath(); ox.arc(x, y, r0 + (34 - r0 * 0.3) * e, 0, 7); ox.globalAlpha = 1 - u; ox.lineWidth = 3 * (1 - e) + 0.5; ox.strokeStyle = apart(q.c, dark ? '#08090A' : paper) < 1.6 ? ink : q.c; ox.stroke();
   }
   ox.globalAlpha = 1; if (S.rings.length) again = true;
-  if (hold && hold.touch && hold.far && hold.kind !== 'orbit' && hold.kind !== 'pluck') loupe(t, ink, paper);
+  if (hold && hold.touch && hold.far && hold.kind !== 'orbit' && hold.kind !== 'pluck' && hold.kind !== 'letter' && hold.kind !== 'size') loupe(t, ink, paper);
 }
 /* close pegs hide under a fingertip: show them above it, twice as large */
 let again = false;
@@ -767,10 +866,10 @@ function loupe(t, ink, paper) {
   if (a < 1) again = true;
 }
 
-export function paintBoard(ctx, s, v, scale, sheet, pegs, hot, ring = 1) {
+export function paintBoard(ctx, s, v, scale, sheet, pegs, hot, ring = 1, leaf) {
   const k = v.k * scale; ctx.setTransform(k, 0, 0, k, v.ox * scale - v.cx * k, v.oy * scale - v.cy * k);
   const under = pegs ? () => paintPegs(ctx, s.pegs, SHEETS[sheet].ink, 0.75 * pegs, hot, 1 / v.k, ring) : null;
-  under && under(); paintArt(ctx, s.items, sheet, { pegs: under });
+  under && under(); paintArt(ctx, s.items, sheet, { pegs: under, leaf }); paintMaking(ctx, s.items, s.pegs, sheet, 1 / v.k);
 }
 
 /* ---- material ---- */
@@ -806,9 +905,11 @@ function setMat(m) {
 /* how far apart two colours read, 1 to 21 */
 const light = (h) => [1, 3, 5].reduce((sum, i, k) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return sum + [0.2126, 0.7152, 0.0722][k] * (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0);
 const apart = (a, b) => { const x = light(a) + 0.05, y = light(b) + 0.05; return x > y ? x / y : y / x; };
+/* in print the interface stays on the table, beside the sheet */
+const PAGE = { paper: '#E3E6E8', ink: '#15181B' };
 function colours() {
-  const s = SHEETS[S.doc.sheet], dark = S.mat === 'light', r = document.documentElement.style;
-  r.setProperty('--paper', dark ? '#08090A' : s.paper); r.setProperty('--ink', dark ? '#FAFCFD' : s.ink); r.setProperty('--one', s.inks.find((q) => apart(q, dark ? '#08090A' : s.paper) > 2.5) || s.ink);
+  const flat = S.mat === 'print', s = flat ? { ...SHEETS[S.doc.sheet], ...PAGE } : SHEETS[S.doc.sheet], dark = S.mat === 'light', r = document.documentElement.style;
+  r.setProperty('--paper', dark ? '#08090A' : s.paper); r.setProperty('--ink', dark ? '#FAFCFD' : s.ink); r.setProperty('--one', flat ? '#F56400' : s.inks.find((q) => apart(q, dark ? '#08090A' : s.paper) > 2.5) || s.ink);
   $('meta[name=theme-color]').content = dark ? '#08090A' : s.paper;
 }
 
@@ -816,7 +917,7 @@ function colours() {
 const target = () => S.sel || S.next;
 function pick(c) { S.sel = c || null; ui(); touch(); }
 function change(o) {
-  const c = target(); S.want = null; Object.assign(c, o); Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
+  const c = target(); S.want = null; Object.assign(c, o); Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style === 'shape' && !S.doc.crop ? 'solid' : c.style, neg: c.neg, flip: c.flip, over: c.over, echo: c.echo });
   ui(); touch(); if (S.sel) { if ('w' in o) later(); else commit(); }
 }
 let timer; const later = (word) => { clearTimeout(timer); timer = setTimeout(commit, 350, word); };
@@ -825,12 +926,13 @@ const press = (el, on) => el.setAttribute('aria-pressed', on);
 function ui() {
   if (!S.doc) return;
   const c = target(), s = SHEETS[S.doc.sheet];
-  $('#who').textContent = S.sel ? 'this cord' : 'next cord';
-  $('#weave').disabled = !S.doc.cols;
+  const piece = S.sel && S.sel.l !== undefined, type = !!S.doc.crop; $('#who').textContent = S.sel ? (piece ? 'this shape' : 'this cord') : type && S.tool !== 'draw' ? 'next shape' : 'next cord';
+  app.classList.toggle('sheet', type && S.mat === 'print'); $('#made').hidden = !(type && S.mat === 'print'); $$('#lap button').forEach((b) => press(b, (b.dataset.n === '1') === !!c.over)); $('#wrow').classList.toggle('idle', S.mat === 'print' && (c.style === 'shape' || c.style === 'solid' || c.neg));
+  $('#weave').disabled = !S.doc.cols && !S.doc.crop;
   $$('[data-tool]').forEach((b) => press(b, b.dataset.tool === S.tool)); app.dataset.t = S.tool; app.dataset.m = S.mat;
   $$('[data-mat]').forEach((b) => press(b, b.dataset.mat === S.mat));
   $$('#inks button').forEach((b, i) => { const glows = S.mat === 'light' && s.names[i] === 'black'; b.firstChild.style.setProperty('--c', glows ? '#E4ECFB' : s.inks[i]); press(b, c.ink === i && !c.neg); b.setAttribute('aria-label', glows ? 'white' : s.names[i]); });
-  $$('#styles button').forEach((b) => press(b, b.dataset.style === (c.neg ? 'cut' : c.style)));
+  $$('#styles button').forEach((b) => press(b, b.dataset.style === (c.neg ? 'cut' : c.flip ? 'swap' : c.style === 'shape' ? 'solid' : c.style)));
   $$('#echo button').forEach((b) => press(b, +b.dataset.n === c.echo));
   $$('#papers button').forEach((b) => press(b, b.dataset.sheet === S.doc.sheet));
   $$('#shape button').forEach((b) => press(b, +b.dataset.shape === S.shape));
@@ -846,6 +948,7 @@ function thumb(cv, b, sheet) {
   x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = SHEETS[sheet].paper; x.fillRect(0, 0, n, n);
   paintBoard(x, { items, pegs: b.pegs }, { k: (n * 0.8) / Math.max(x1 - x0, y1 - y0), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: n / 2, oy: n / 2 }, 1, sheet, 0);
 }
+function sheetThumb(cv, d) { const L = leaf(d), k = cv.width / L[2], h = L[3] * k, x = cv.getContext('2d'), v = { k: Math.min(k, cv.height / L[3]), cx: L[0] + L[2] / 2, cy: L[1] + L[3] / 2, ox: cv.width / 2, oy: cv.height / 2 }; x.fillStyle = SHEETS[d.sheet].paper; x.fillRect(0, 0, cv.width, cv.height); paintBoard(x, { items: itemsOf(d.boards[0]), pegs: [] }, v, 1, d.sheet, 0, null, 1, L); }
 function strip() {
   marked = -1;
   const w = $('#boards'), k = $('#boardkeys'), many = S.doc.boards.length > 1, focus = document.activeElement?.closest?.('.foot') && document.activeElement.getAttribute('aria-label'), was = w.scrollLeft;
@@ -868,19 +971,20 @@ function turn(i) { settle(); stop(); S.at = i; S.sel = null; fit = true; ui(); t
 /* every peg grows in proportion, and stops when it is about to touch another */
 function setSize(r) {
   settle(); const b = B(), P = b.pegs, f = r / b.r, goal = P.map((g) => (g.want = (g.want ?? g.r) * f));
-  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (!P[i].off && !P[j].off) { const room = Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) - 5, sum = goal[i] + goal[j]; if (sum > room) { goal[i] *= room / sum; goal[j] *= room / sum; } }
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (!P[i].off && !P[j].off && P[i].l === P[j].l) { const room = Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) - 5, sum = goal[i] + goal[j]; if (sum > room) { goal[i] *= room / sum; goal[j] *= room / sum; } }
   const from = P.map((g) => g.r), n = Math.ceil(Math.max(...P.map((g, i) => Math.abs(goal[i] - g.r))) / 1.5) || 1;
-  for (let k = 1; k <= n; k++) { P.forEach((g, i) => (g.r = from[i] + ((goal[i] - from[i]) * k) / n)); for (const c of b.cords) band.solve(c.nodes, true, P); }
+  for (let k = 1; k <= n; k++) { P.forEach((g, i) => (g.r = from[i] + ((goal[i] - from[i]) * k) / n)); for (const c of b.cords) band.solve(c.nodes, true, pegsOf(c, b)); }
   b.r = r; touch(); later();
 }
 function grow(k, d) {
-  settle(); stop(); let { cols, rows } = S.doc; if (!cols) cols = rows = 5;
+  settle(); stop(); if (S.doc.crop) return clear(); let { cols, rows } = S.doc; if (!cols) cols = rows = 5;
   if (k === 'cols') cols += d; else rows += d;
   if (cols < 2 || rows < 2 || (d > 0 && (cols > 14 || rows > 14))) return;
   regrid(S.doc, cols, rows); S.sel = null; fit = true; commit();
 }
 let last_plate = 0;
 function reweave() {
+  if (S.doc.crop || (S.word && S.mat === 'print')) return next();
   unsay(); settle(); stop();
   const b = B(), { cols, rows } = S.doc; if (!cols) return;
   if (look.zoom > 1) straighten();
@@ -897,11 +1001,12 @@ function usePlate(i) {
   Object.assign(S.next, { ink: p.inks[0], w: p.w || 26, style: p.style || 'line', neg: false, echo: p.echo || 0 });
   colours(); commit(); ui(); hint('');
 }
-function clear() { unsay(); settle(); stop(); S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
+function clear() { unsay(); settle(); stop(); if (S.doc.crop) { S.doc = { cols: 5, rows: 7, sheet: S.doc.sheet, boards: [board(5, 7, 37)] }; S.at = 0; S.p = null; fit = true; } S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
 function drop() { if (!S.sel) return; const c = S.sel; settle(); B().cords = B().cords.filter((q) => q !== c); if (c.style !== 'solid' && c.nodes.length) S.ghosts.push({ ...itemsOf({ cords: [c], pegs: B().pegs })[0], part: 1, ghost: true }); S.sel = null; commit(); }
 function shift(end) { if (!S.sel) return; const c = S.sel, L = B().cords.filter((q) => q !== c); if (end) L.push(c); else L.unshift(c); B().cords = L; commit(); }
 const TOLD = {};
 function setTool(t) {
+  S.chose = true;
   S.tool = t; if (t !== 'move') S.sel = null; ui(); touch();
   if (TOLD[t]) return; TOLD[t] = true;
   if (t === 'move') hint('pull a cord, or push a peg', 3200);
@@ -914,12 +1019,30 @@ let hintT; export function hint(t, ms) { const h = $('#hint'); clearTimeout(hint
 function closePops(back) { for (const [b, p] of [['#save', '#savebox'], ['#help', '#helpbox']]) { if (back && !$(p).hidden) $(b).focus(); $(p).hidden = true; $(b).setAttribute('aria-expanded', false); } app.classList.remove('popped'); }
 function pop(b, p) { const open = $(p).hidden; closePops(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', open); app.classList.toggle('popped', open); if (open && $(b).matches(':focus-visible')) $(p).querySelector('button,a').focus(); }
 
+const ICON = { disc: '<circle r="9.5"/>', half: '<path d="M-10 5a10 10 0 0 1 20 0z"/>', quarter: '<path d="M-8 -8H9A17 17 0 0 1 -8 9z"/>', leaf: '<path d="M0 -11A15 15 0 0 1 0 11A15 15 0 0 1 0 -11z"/>', wedge: '<path d="M0 -9.5L9.5 8.5H-9.5z"/>', block: '<path d="M-8.5 -8.5h17v17h-17z"/>', bar: '<rect x="-3.6" y="-10.5" width="7.2" height="21" rx="3.6"/>' };
 function build() {
   $('#inks').innerHTML = SHEETS.white.inks.map((_, i) => `<button><i></i></button>`).join('');
   $$('#inks button').forEach((b, i) => (b.onclick = () => change({ ink: i, neg: false })));
   $('#papers').innerHTML = Object.entries(SHEETS).map(([k, s]) => `<button data-sheet="${k}" aria-label="${k === 'stone' ? 'grey' : k}" style="--c:${s.paper}"></button>`).join('');
-  $$('#papers button').forEach((b) => (b.onclick = () => { S.doc.sheet = b.dataset.sheet; colours(); commit(); }));
-  $$('#styles button').forEach((b) => (b.onclick = () => change(b.dataset.style === 'cut' ? { neg: true, style: 'solid' } : { neg: false, style: b.dataset.style })));
+  $$('#papers button').forEach((b) => (b.onclick = () => { repaper(S.doc, b.dataset.sheet); colours(); commit(); }));
+  $$('#styles button').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.style, sheet = S.doc.crop || S.sel?.l !== undefined; change({ neg: k === 'cut', flip: k === 'swap' || undefined, style: k === 'cut' || k === 'swap' || k === 'solid' ? (sheet && (S.sel ? S.sel.l !== undefined : true) ? 'shape' : 'solid') : k });
+  }));
+  $$('#lap button').forEach((b) => (b.onclick = () => change({ over: b.dataset.n === '1' || undefined, lay: undefined })));
+  $('#turn').onclick = () => turnPiece(); $('#made').onclick = remake;
+  $('#pieces').innerHTML = Object.keys(PIECES).map((k) => `<button data-piece="${k}" aria-label="add a ${k}"><svg viewBox="-12 -12 24 24" aria-hidden="true">${ICON[k]}</svg></button>`).join('');
+  $$('#pieces button').forEach((b) => {
+    b.onclick = () => addPiece(b.dataset.piece);
+    // or pull it straight onto the sheet
+    let from = null; b.onpointerdown = (e) => { from = [e.clientX, e.clientY]; try { b.setPointerCapture(e.pointerId); } catch { /* synthetic */ } };
+    b.onpointermove = (e) => {
+      if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 12 || hold) return; if (small() && Math.abs(e.clientY - from[1]) < 12) return; from = null; hands();
+      if (S.mat !== 'print') return; const at = toBoard(e.clientX, e.clientY), c = addPiece(b.dataset.piece, [at.x, at.y]), p = { sx: e.clientX, sy: e.clientY, ...toBoard(e.clientX, e.clientY) };
+      prev = p; hold = { z: 0, id: e.pointerId, p, x: e.clientX, y: e.clientY, far: true, run: 20, t1: performance.now(), touch: e.pointerType === 'touch', pen: [e.clientX, e.clientY], t: performance.now(), b: B(), kind: 'letter', l: c.l, c0: c }; fingers.set(e.pointerId, [e.clientX, e.clientY]);
+      b.releasePointerCapture?.(e.pointerId); pc.setPointerCapture(e.pointerId); b.onclick = (q) => { q.preventDefault(); b.onclick = () => addPiece(b.dataset.piece); }; setTimeout(() => { b.onclick = () => addPiece(b.dataset.piece); }, 900);
+    };
+    b.onpointerup = b.onpointercancel = () => { from = null; };
+  });
   $$('#echo button').forEach((b) => (b.onclick = () => change({ echo: +b.dataset.n })));
   $$('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
   $$('[data-mat]').forEach((b) => (b.onclick = () => setMat(b.dataset.mat)));
@@ -930,7 +1053,7 @@ function build() {
   $('#undo').onclick = () => step(past, future); $('#redo').onclick = () => step(future, past);
   $('#front').onclick = () => shift(true); $('#back').onclick = () => shift(false); $('#del').onclick = drop;
   $('#clear').onclick = clear;
-  $('#weave').onclick = () => (app.classList.contains('writing') ? say.blur() : say.value.trim() ? send() : reweave());
+  $('#weave').onclick = () => (app.classList.contains('writing') ? say.blur() : say.value.trim() && S.mat !== 'print' ? send() : reweave());
   say.oninput = () => { if (!say.isComposing) { spell(say.value); pill(); } };
   say.onfocus = () => { hint(''); closePops(); if (small()) writing(true); };
   say.onblur = () => { writing(false); if (S.run || S.word) { commit(true); S.run = false; } };
@@ -946,7 +1069,8 @@ function build() {
     try { const o = JSON.parse(await f.text()); const doc = o.format === 'ahof-project' ? importClassic(o) : decode(JSON.stringify(o.ahof)); if (!doc.boards.length) throw 0; enter(doc); if (o.mat && o.mat !== S.mat) setMat(o.mat); colours(); commit(); ui(); } catch { hint('that is not an a.hof drawing', 3500); }
   };
   const P = $('#plates');
-  PLATES.forEach((p, i) => { const b = document.createElement('button'); b.setAttribute('aria-label', p.name); const c = document.createElement('canvas'); c.width = c.height = 160; const d = plate(p, small() && innerHeight > innerWidth); thumb(c, d.boards[0], d.sheet); b.append(c); b.onclick = () => usePlate(i); P.append(b); });
+  for (const n of [0, 1, 2, 7]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered('', n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered('', n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
+  PLATES.forEach((p, i) => { if (p.sign || p.letters) return; const b = document.createElement('button'); b.setAttribute('aria-label', p.name); const c = document.createElement('canvas'); c.width = 150; c.height = 210; const d = plate(p, true); sheetThumb(c, d); b.append(c); b.onclick = () => usePlate(i); P.append(b); });
 
   // a mouse click leaves no focus behind, so space keeps meaning play
   document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help')) closePops(); } });
@@ -960,7 +1084,7 @@ function build() {
     if (k === 'z') { e.preventDefault(); return e.shiftKey ? step(future, past) : step(past, future); }
     if (mod || e.altKey) return;
     if (k === ' ' && e.target.matches?.('button')) return;
-    const f = { d: () => setTool('draw'), m: () => setTool('move'), k: () => setTool('pluck'), 1: () => setMat('print'), 2: () => setMat('cord'), 3: () => setMat('light'), w: reweave,
+    const f = { d: () => setTool('draw'), m: () => setTool('move'), k: () => setTool('pluck'), 1: () => setMat('print'), 2: () => setMat('cord'), 3: () => setMat('light'), w: reweave, r: () => turnPiece(e.shiftKey ? -Math.PI / 12 : Math.PI / 12),
       '[': () => change({ w: Math.max(4, target().w - 2) }), ']': () => change({ w: Math.min(70, target().w + 2) }), ',': () => turn((S.at - 1 + S.doc.boards.length) % S.doc.boards.length), '.': () => turn((S.at + 1) % S.doc.boards.length),
       ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, 0: straighten, h: () => { if (embed) return; app.classList.toggle('bare'); fit = true; }, escape: () => { if (S.wall || S.hanging) return takeDown(); if (S.saving) { S.saving.stop = true; return; } const o = app.classList.contains('popped'); closePops(true); if (o) return; cancel(); S.path = []; if (app.classList.contains('bare') && !embed) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
     if (f) { e.preventDefault(); f(); }
@@ -993,7 +1117,7 @@ function onBoard(e) {
   if (e.key !== 'Enter' || S.key == null) return false;
   stop();
   if (S.path.length && (S.path[0] === S.key || S.path[S.path.length - 1] === S.key)) {
-    settle(); const c = cord(band.around(S.path, P), { ...S.next }); S.path = []; if (c.neg) c.style = 'solid';
+    settle(); const c = cord(band.around(S.path, P), { ...S.next }); S.path = []; if (c.neg || c.style === 'shape') c.style = 'solid';
     B().cords.push(c); if (c.neg && !cutsSomething(c, B())) { B().cords.pop(); hint('nothing there to cut', 2600); } else { ring(c, 17, 0.7); hint(''); commit(); }
   } else { S.path.push(S.key); hint(S.path.length === 1 ? 'keep going. enter twice to close' : '', 3000); }
   dirty = true; return true;
@@ -1011,7 +1135,7 @@ async function doSave(kind) {
   // work from a copy: you can keep drawing while it saves
   const job = (S.saving = { stop: false }), copy = { doc: decode(encode(S.doc)), at: S.at, mat: S.mat, shape: S.shape };
   $('#save').textContent = 'stop';
-  try { const said = await save(kind, { small: matchMedia('(pointer: coarse)').matches, S: copy, look: { ...look }, job, hint, paintBoard, extent, need3d }); if (said?.again) { S.again = said.again; hint('tap share', 6000); } else hint(said || '', 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
+  try { const said = await save(kind, { small: matchMedia('(pointer: coarse)').matches, S: copy, look: { ...look }, job, hint, paintBoard, extent, leaf: leaf(), pace, need3d }); if (said?.again) { S.again = said.again; hint('tap share', 6000); } else hint(said || '', 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
   S.saving = null; $('#save').textContent = S.again ? 'share' : 'save'; if (document.activeElement === document.body) $('#save').focus({ focusVisible: false });
   touch();
 }
@@ -1034,8 +1158,10 @@ let liked = null; try { liked = { p: 'print', c: 'cord', l: 'light' }[localStora
 const asked = query.get('mat'), upright = small() && innerHeight > innerWidth;
 const called = clean(query.get('w') || '').trim(); // a word someone sent
 if (openLink()) first = false;
+else if (query.has('p')) { S.guest = true; S.p = Math.min(99999, Math.max(0, parseInt(query.get('p')) || 0)); enter(numbered(called, S.p)); if (called) { S.word = called; S.code = encode(S.doc); } }
 else if (called) { S.guest = true; enter(wordDoc(called)); S.word = called; S.lines = lines(called, free()).join('/'); S.code = encode(S.doc); }
 else if (saved && !query.has('fresh') && !query.has('plate')) { enter(saved.doc); first = false; }
+else if (!query.has('plate')) { S.guest = true; S.p = 0; enter(numbered('', 0)); }
 else {
   last_plate = Math.max(0, PLATES.findIndex((q) => q.id === query.get('plate')));
   S.guest = true; // nothing of yours is replaced until you draw
@@ -1047,10 +1173,10 @@ if (!now) now = encode(S.doc); colours(); ui();
 requestAnimationFrame(tick);
 { const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = 'stage3d.js'; if (!embed || (asked && asked !== 'print')) setTimeout(() => document.head.append(l), 300); } // so the first tap on cord finds it ready
 // the opening: it weaves as print, stands up, and the lights go out. A hand on anything stops the show.
-const show = first && !asked && (called || !liked) && !query.has('plate'), want = asked || (!called && liked) || (first ? 'cord' : saved && saved.mat);
+const inked = first && !!S.doc.crop, show = first && !asked && !query.has('p') && (called || !liked) && !query.has('plate'), want = asked || (query.has('p') ? 'print' : !called && liked) || (first ? 'print' : saved && saved.mat);
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
-if (show) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); }
-else if (want && want !== 'print') later_(900, () => setMat(want));
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'pull a cord round some pegs')); }, 2600);
+if (show && !(inked && calm.matches)) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); if (inked && !calm.matches) later_(10400, () => setMat('print')); }
+else if (want && want !== 'print') later_(inked ? 2200 : 900, () => setMat(want));
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : inked ? 'every shape is a cord round pegs. pull one' : 'pull a cord round some pegs')); }, inked && show && !calm.matches ? 12200 : 2600);
 $('details').open = small();
-window.ahof = { S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };
+window.ahof = { get grip() { return grip; }, next, addPiece, remake, S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };

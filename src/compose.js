@@ -7,6 +7,7 @@ export const PITCH = 100; // distance between pegs, in board units
    colour from the sheet, so the tool always looks like the print. */
 export const SHEETS = {
   white: { peg: '#D9BE97', paper: '#FAFCFD', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#F98BC5', '#4DB8EC', '#FAD51E', '#35C98A', '#8A5BE8', '#15181B'], names: ['orange', 'pink', 'blue', 'yellow', 'green', 'violet', 'black'] },
+  cream: { peg: '#D9BE97', paper: '#F5F1E6', ink: '#17160F', blend: 'multiply', inks: ['#F56400', '#F98BC5', '#4DB4F0', '#FFD928', '#35C98A', '#7F55DB', '#17160F'], names: ['orange', 'pink', 'blue', 'yellow', 'green', 'violet', 'black'] },
   black: { peg: '#2A2B2E', paper: '#0C0C0D', ink: '#FAFCFD', blend: 'screen', inks: ['#E8291C', '#8F1410', '#F56400', '#FAFCFD', '#6E7479', '#2B6BF3', '#F7C51E'], names: ['red', 'dark red', 'orange', 'white', 'grey', 'blue', 'yellow'] },
   yellow: { peg: '#E3B400', paper: '#FFE61F', ink: '#1A1712', blend: 'multiply', inks: ['#FF8A1F', '#F4511E', '#F56400', '#1A1712', '#EF7BB0', '#29A3DB', '#FFFFFF'], names: ['light orange', 'vermilion', 'orange', 'black', 'pink', 'blue', 'white'] },
   blue: { peg: '#3E5BF0', paper: '#1F3FE0', ink: '#FFFFFF', blend: 'source-over', inks: ['#FFFFFF', '#FF8FC6', '#F56400', '#8FD4FF', '#0B1A66', '#FFE61F', '#37D39B'], names: ['white', 'pink', 'orange', 'pale blue', 'navy', 'yellow', 'green'] },

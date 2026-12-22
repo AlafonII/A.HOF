@@ -42,6 +42,7 @@
     <div class="seg" id="shape" role="group" aria-label="shape"><button data-shape="0">as is</button><button data-shape="1">1:1</button><button data-shape="0.8">4:5</button><button data-shape="0.5625">9:16</button></div>
     <button data-save="png">picture</button>
     <button data-save="svg">vector</button>
+    <button data-save="pdf" id="topdf">print file</button>
     <button data-save="gif">gif</button>
     <button data-save="video">video</button>
     <button data-save="link">copy link</button>
@@ -76,7 +77,7 @@
     <p class="ends"><a href="https://portfolio.axln.studio/" target="_top">by AXLN</a><a href="classic/index.html">the first version</a></p>
   </div>
 
-  <div class="tag" id="sel" role="group" aria-label="this cord"><button id="front">front</button><button id="back">back</button><button id="del">delete</button></div>
+  <div class="tag" id="sel" role="group" aria-label="this cord"><button id="turn" hidden>turn</button><button id="front">front</button><button id="back">back</button><button id="del">delete</button></div>
 
   <div class="mats" role="group" aria-label="material">
     <button data-mat="print">print</button>
@@ -93,23 +94,29 @@
   </div>
 
   <div class="foot">
-    <div class="duo"><input id="say" class="say" type="text" maxlength="24" placeholder="write your name" aria-label="write a word in cord" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><button id="weave" class="big">shuffle</button></div>
+    <div class="duo"><button id="weave" class="big">shuffle</button><input id="say" class="say" type="text" maxlength="24" placeholder="or a word" aria-label="write a word" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>
     <div class="boards" id="boards" role="group" aria-label="boards"></div>
-    <div class="keys" id="boardkeys"></div>
+    <div class="keys"><button class="t" id="made" hidden>how it’s made</button><div class="keys" id="boardkeys"></div></div>
   </div>
 
+  <i id="insets" hidden></i>
   <aside id="side" aria-label="settings"><div class="scroll">
     <section class="start">
       <h2>start with</h2>
       <div class="plates" id="plates"></div>
     </section>
+    <section class="add">
+      <h2>add a shape</h2>
+      <div class="pieces" id="pieces" role="group" aria-label="add a shape"></div>
+    </section>
     <section class="next">
       <h2 id="who">next cord</h2>
       <div class="inks" id="inks" role="group" aria-label="ink"></div>
       <div class="styles" id="styles" role="group" aria-label="style">
-        <button data-style="line"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="4" y="4" width="26" height="12" rx="6" stroke-width="4"/></svg>line</button><button data-style="inline"><svg viewBox="0 0 34 20" aria-hidden="true"><path d="M1 5h32M1 10h32M1 15h32" stroke-width="2.4"/></svg>triple</button><button data-style="solid"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="3" y="3" width="28" height="14" rx="7" class="f"/></svg>solid</button><button data-style="cut"><svg viewBox="0 0 34 20" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h32v18H1zM12 6a4 4 0 0 0 0 8h10a4 4 0 0 0 0-8z" class="f"/></svg>cut</button>
+        <button data-style="line"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="4" y="4" width="26" height="12" rx="6" stroke-width="4"/></svg>line</button><button data-style="inline"><svg viewBox="0 0 34 20" aria-hidden="true"><path d="M1 5h32M1 10h32M1 15h32" stroke-width="2.4"/></svg>triple</button><button data-style="solid"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="3" y="3" width="28" height="14" rx="7" class="f"/></svg>solid</button><button data-style="cut"><svg viewBox="0 0 34 20" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h32v18H1zM12 6a4 4 0 0 0 0 8h10a4 4 0 0 0 0-8z" class="f"/></svg>cut</button><button data-style="swap"><svg viewBox="0 0 34 20" aria-hidden="true"><path class="f" d="M1 1h16v5a4 4 0 0 0 0 8v5H1z"/><path class="f" d="M17 6h5a4 4 0 0 1 0 8h-5z"/></svg>swap</button><button data-style="ripple"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="2" y="2" width="30" height="16" rx="8" stroke-width="2"/><rect x="6.5" y="6" width="21" height="8" rx="4" stroke-width="2"/></svg>rings</button>
       </div>
-      <label class="row"><span>thickness</span><span class="wedge">
+      <div class="row" id="laprow"><span>overlap</span><div class="seg" id="lap" role="group" aria-label="overlap"><button data-n="0">mixes</button><button data-n="1">covers</button></div></div>
+      <label class="row" id="wrow"><span>thickness</span><span class="wedge">
         <svg viewBox="0 0 200 28" preserveAspectRatio="none" aria-hidden="true"><path d="M0 13L200 2V26L0 15Z"/></svg>
         <input type="range" id="w" min="4" max="70" step="1"></span></label>
     </section>

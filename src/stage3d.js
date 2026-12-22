@@ -448,7 +448,7 @@ export class Stage {
 
     // pegs
     const lines = shown.some((i) => i.c.style !== 'solid') || !shown.length;
-    let wide = 0; for (const i of shown) if (i.c.style !== 'solid') wide = Math.max(wide, i.c.w);
+    let wide = 0; const own = new Map(); for (const i of shown) if (i.c.style !== 'solid') { if (i.c.l === undefined) wide = Math.max(wide, i.c.w); else own.set(i.c.l, Math.max(own.get(i.c.l) || 0, i.c.w)); }
     if (!this.pegs || this.pegs.count < pegs.length) {
       if (this.pegs) this.root.remove(this.pegs);
       this.pegs = new InstancedMesh(this.pegGeo, this.pegMat, pegs.length + 40);
@@ -463,7 +463,7 @@ export class Stage {
     this.feet = [];
     const left = Math.min(...pegs.map((g) => g.x)), wideX = Math.max(1, Math.max(...pegs.map((g) => g.x)) - left);
     for (let i = 0; i < this.pegs.instanceMatrix.count; i++) {
-      const g = pegs[i], r = g && !g.off && !under(g) ? Math.max(8, Math.min(g.r * 0.74, g.r - wide / 2 - 0.25)) : 0;
+      const g = pegs[i], r = !g || g.off || g.r === 1 || under(g) ? 0 : g.r < 1.5 ? 4 : Math.max(8, Math.min(g.r * 0.74, g.r - Math.max(wide, own.get(g.l) || 0) / 2 - 0.25));
       // standing up, a wave runs through the pegs from left to right
       const wave = up < 1 && g ? Math.min(1, (1 - up) * 4) * Math.exp(-(((up * 1.5 - 0.2 - (g.x - left) / wideX) / 0.17) ** 2)) : 0;
       const h = Math.max(0.01, (lines ? this.high26 * (1 + 0.03 * odd(i, 1)) : 9) * up * (1 + 1.1 * wave));
