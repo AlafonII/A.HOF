@@ -1,7 +1,7 @@
 import * as band from './band.js';
 import { SHEETS, PLATES, PITCH, plate, board, weave, cord } from './compose.js';
 import { paintArt, paintNear, paintMaking, paintDraft, itemsOf, filled, blendOf, stand, standing } from './print.js';
-import { numbered, sized, poster, SIZES } from './poster.js';
+import { numbered, sized, poster, next as following, ORDER, SIZES } from './poster.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
 import { write, lines, clean } from './letters.js';
 import * as sound from './sound.js';
@@ -534,7 +534,7 @@ function freshInk() {
   S.next.ink = all.find((i) => { const it = { c: { ink: i } }; return blendOf([...items, it], it, S.doc.sheet) !== 'source-over'; }) ?? all[0] ?? 0;
 }
 /* the next poster */
-function next() { settle(); stop(); S.p = S.last = (S.p ?? S.last ?? -1) + 1; enter(numbered(S.p)); colours(); commit(); ui(); hint(''); }
+function next() { settle(); stop(); S.p = S.last = following(S.p ?? S.last ?? 0); enter(numbered(S.p)); colours(); commit(); ui(); hint(''); }
 function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
 const thumbs = matchMedia('(pointer: coarse)');
 function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : 'shuffle'; app.classList.toggle('typed', app.classList.contains('writing')); $('#share').hidden = !typed || app.classList.contains('writing'); $('#share').textContent = thumbs.matches ? 'share' : 'copy link'; $('#made').classList.toggle('gone', typed); }
@@ -953,7 +953,7 @@ function reweave() {
   unsay(); settle(); stop();
   const { cols, rows, sheet } = S.doc; if (!cols) return; if (look.zoom > 1) straighten();
   S.ghosts = calm.matches ? [] : itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
-  S.doc.boards[S.at] = poster({ layout: B().cords[0]?.style === 'solid' ? 'two' : 'loops', seed: Math.floor(Math.random() * 1e6), sheet, size: [cols, rows] }).boards[0];
+  S.doc.boards[S.at] = poster({ layout: B().cords[0]?.style === 'solid' ? 'two' : 'track', seed: Math.floor(Math.random() * 1e6), sheet, size: [cols, rows] }).boards[0];
   S.sel = null; if (S.mat === 'print') ink(); else weaveIn(); fit = true; commit(); hint('');
 }
 function usePlate(i) {
@@ -1020,7 +1020,7 @@ function build() {
     try { const o = JSON.parse(await f.text()); const doc = o.format === 'ahof-project' ? importClassic(o) : decode(JSON.stringify(o.ahof)); if (!doc.boards.length) throw 0; enter(doc); if (o.mat && o.mat !== S.mat) setMat(o.mat); colours(); commit(); ui(); } catch { hint('that is not an a.hof drawing', 3500); }
   };
   const P = $('#plates');
-  for (const n of [0, 1, 2, 6, 10, 9, 11, 15]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
+  for (const n of [15, 18, 61, 37, 10, 13, 38, 62]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
 
   // a mouse click leaves no focus behind, so space keeps meaning play
   document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help')) closePops(); } });
@@ -1111,7 +1111,7 @@ if (openLink()) first = false;
 else if (query.has('p')) { S.guest = true; S.p = Math.min(99999, Math.max(0, parseInt(query.get('p')) || 0)); enter(numbered(S.p)); }
 else if (called) { S.guest = true; enter(wordDoc(called)); S.word = called; S.lines = lines(called, free()).join('/'); S.code = encode(S.doc); }
 else if (saved && !query.has('fresh') && !query.has('plate')) { enter(saved.doc); first = false; }
-else if (!query.has('plate')) { S.guest = true; S.p = 0; enter(numbered(0)); }
+else if (!query.has('plate')) { S.guest = true; S.p = ORDER[0]; enter(numbered(S.p)); }
 else {
   last_plate = Math.max(0, PLATES.findIndex((q) => q.id === query.get('plate')));
   S.guest = true; // nothing of yours is replaced until you draw

@@ -596,7 +596,9 @@ export class Stage {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uOn;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float rim = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
-          totalEmissiveRadiance += mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)) * uLit * (.04 + .96 * uOn);
+          float top = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), pale = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)) / max(top, .001);
+          float bright = mix(.55, 1.15, smoothstep(.62, .95, pale) * smoothstep(.25, .48, top)); // white at half strength is only grey
+          totalEmissiveRadiance += mix(diffuseColor.rgb * bright, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)) * uLit * (.04 + .96 * uOn);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
     const q = new Mesh(new BufferGeometry(), m); q.castShadow = q.receiveShadow = true; this.root.add(q); return q;

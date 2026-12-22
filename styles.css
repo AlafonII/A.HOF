@@ -200,11 +200,12 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
   .editing #hint { bottom: 6px; right: 316px; max-width: calc(100vw - 510px); }
   #side { left: auto; right: 0; top: 0; width: 300px; height: auto; padding-bottom: 54px; border: 0; border-left: 2px solid var(--ink); }
   .editing :is(.mats, .foot) { visibility: visible; } .editing .tools { display: flex; } .editing :is(.boards, .keys) { visibility: hidden; }
+  .grid > span { margin: 0 2px; } .step button { width: 36px; } output { min-width: 2ch; }
   .pop { left: auto; width: 330px; top: 46px; max-height: calc(100dvh - 54px); } #savebox { grid-template-columns: 1fr 1fr; gap: 0 14px; padding: 10px 18px; } #savebox :is(h2, hr, .seg) { grid-column: 1 / -1; } #savebox h2 { display: none; } #savebox hr { margin: 4px 0; }
 }
 @media (max-height: 519px) and (orientation: landscape) and (max-width: 739px) {
   .duo { top: 114px; gap: 5px; } .say, .big { height: 36px; } .sizes button { min-width: 32px; } .row > span:first-child { white-space: nowrap; }
-  #side { width: 240px; } .editing #hint { right: 256px; max-width: calc(100vw - 450px); } .inks button { width: 28px; } .step button { width: 28px; } .hist, .many .hist, .editing .hist { top: 76px; }
+  #side { width: 240px; } .editing #hint { right: 256px; max-width: calc(100vw - 450px); } .inks button { width: 28px; } .step button { width: 26px; } .grid > span { margin: 0; } .hist, .many .hist, .editing .hist { top: 76px; }
 }
 #insets { padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 @keyframes up { from { transform: translateY(100%); } }
