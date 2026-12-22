@@ -157,16 +157,16 @@ export class Stage {
   cordMat() {
     const m = new MeshPhysicalMaterial({ roughness: 0.52, normalMap: this.braid, sheen: 0.35, sheenRoughness: 0.5 });
     m.normalScale.set(0.85, 0.85);
-    m.uPulse = { value: 0 };
+    m.uPulse = { value: 0 }; m.uOn = { value: 1 };
     m.onBeforeCompile = (s) => {
-      s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse;
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse;')
+      s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse; s.uniforms.uOn = m.uOn;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, uLit));')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
           vec3 hue = diffuseColor.rgb;
           vec3 neon = mix(hue * (.16 + .9 * facing), mix(hue, vec3(1.), .72), smoothstep(.72, 1., facing) * (.78 + .22 * uPulse));
-          totalEmissiveRadiance += neon * uLit * (1. + .7 * uPulse);
+          totalEmissiveRadiance += neon * uLit * (.04 + .96 * uOn) * (1. + .7 * uPulse);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
     return m;
@@ -303,9 +303,12 @@ export class Stage {
     const M = new Matrix4(), base = new Color(S.peg), hc = new Color(S.inks[0]);
     this.pegMat.color.set('#fff');
     this.feet = [];
+    const left = Math.min(...pegs.map((g) => g.x)), wideX = Math.max(1, Math.max(...pegs.map((g) => g.x)) - left);
     for (let i = 0; i < this.pegs.instanceMatrix.count; i++) {
       const g = pegs[i], r = g && !g.off && !under(g) ? Math.max(8, Math.min(g.r * 0.62, g.r - wide / 2 - 0.6)) : 0;
-      const h = Math.max(0.01, (lines ? Math.max(26, (this.tall ?? top) + 4) : 9) * up);
+      // standing up, a wave runs through the pegs from left to right
+      const wave = up < 1 && g ? Math.min(1, (1 - up) * 4) * Math.exp(-(((up * 1.5 - 0.2 - (g.x - left) / wideX) / 0.17) ** 2)) : 0;
+      const h = Math.max(0.01, (lines ? Math.max(26, (this.tall ?? top) + 4) : 9) * up * (1 + 1.1 * wave));
       M.makeScale(r || 1e-4, r || 1e-4, h);
       if (r) this.feet.push([g.x, g.y, r + 3]);
       if (g) M.setPosition(g.x - v.cx, v.cy - g.y, 0);
@@ -336,7 +339,7 @@ export class Stage {
         const shapes = parts.map(([o, ...h]) => { const sh = path(o); sh.holes = h.map(path); return sh; });
         m.geometry = new ExtrudeGeometry(shapes, { depth: Math.max(0.1, (it.th - 4) * up * (it.part ?? 1)), bevelEnabled: true, bevelThickness: 2 * up + 0.01, bevelSize: 2.4, bevelOffset: -2.4, bevelSegments: 3, curveSegments: 1 });
         m.position.z = (it.z + 2) * up;
-        m.material.color.copy(col); m.material.uPulse.value = 0;
+        m.material.color.copy(col); m.material.uPulse.value = 0; m.material.uOn.value = it.on ?? 1;
         continue;
       }
       const still = !it.segs.some((q) => q.n?.v), sig = this.sig;
@@ -349,7 +352,7 @@ export class Stage {
         const key = still ? [sigOf(it), sig, cutSig, up, o, it.part ?? 1, qn, v.cx, v.cy].join() : 0;
         if (!key || tube.key !== key) tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1);
         tube.key = key; const m = tube.mesh.material;
-        m.color.copy(col); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14));
+        m.color.copy(col); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1;
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;
@@ -386,13 +389,13 @@ export class Stage {
 
   newTube() { const t = new Tube(this.cordMat()); this.root.add(t.mesh); return t; }
   newSlab() {
-    const m = new MeshPhysicalMaterial({ roughness: 0.5, specularIntensity: 0.35 }); m.uPulse = { value: 0 };
+    const m = new MeshPhysicalMaterial({ roughness: 0.5, specularIntensity: 0.35 }); m.uPulse = { value: 0 }; m.uOn = { value: 1 };
     m.onBeforeCompile = (s) => {
-      s.uniforms.uLit = this.uLit;
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit;')
+      s.uniforms.uLit = this.uLit; s.uniforms.uOn = m.uOn;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uOn;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float rim = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
-          totalEmissiveRadiance += mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)) * uLit;
+          totalEmissiveRadiance += mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)) * uLit * (.04 + .96 * uOn);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
     const q = new Mesh(new BufferGeometry(), m); q.castShadow = q.receiveShadow = true; this.root.add(q); return q;
@@ -404,6 +407,7 @@ export class Stage {
     a.setTransform(k, 0, 0, k, N / 2 - v.cx * k, N / 2 - v.cy * k);
     for (const it of items) {
       a.globalAlpha = it.c.neg ? 1 : it.c.style === 'solid' && lit > 0 ? 0.95 - 0.55 * lit : 0.95;
+      if (lit > 0 && it.on < 1 && !it.c.neg) a.globalAlpha *= 1 - lit * (1 - it.on); // a tube that is still dark throws no light
       paintCord(a, it.c.style === 'inline' ? { ...it.c, style: 'line' } : it.c, it.segs, it.c.neg ? (lit > 0.5 ? '#000' : '#' + paper.getHexString()) : '#' + lamp(new Color(it.color || inkOf(it.c, sheet)), lit).getHexString(), it.closed !== false, it.part);
     }
     if (lit < 1) { a.globalAlpha = 0.5 * (1 - lit); a.fillStyle = '#555b61'; for (const g of this.feet) { a.beginPath(); a.arc(g[0], g[1], g[2], 0, 7); a.fill(); } }

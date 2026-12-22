@@ -52,10 +52,11 @@ const touch = () => { dirty = geo = true; };
 /* the free rectangle: [top, right, bottom, left] taken by the interface */
 function margins(w, h, sheet) {
   if (app.classList.contains('bare')) return [h * 0.05, w * 0.05, h * 0.05, w * 0.05];
-  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : 132, 34, 176];
-  if (small()) return sheet ? [54, 10, 8, 10] : [58, 10, S.doc.boards.length > 1 ? 240 : 186, 10];
+  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : 164, 34, app.classList.contains('editing') ? 176 : 164];
+  if (small()) return sheet ? [54, 18, 8, 18] : [58, 18, S.doc.boards.length > 1 ? 240 : 186, 18];
   const side = w >= 1700 ? 330 : 264;
-  return [66, w >= 2200 ? 420 : side, 96, w >= 2200 ? 420 : Math.max(150, Math.min(side, w * 0.15))];
+  const wide = w >= 2200 ? 420 : side;
+  return [80, wide, 100, w >= 1200 ? wide : Math.max(150, w * 0.15)]; // even on both sides, so the board sits in the middle of the page
 }
 function bounds(b = B()) {
   const { cols, rows } = S.doc, P = b.pegs;
@@ -276,7 +277,7 @@ pc.addEventListener('pointermove', (e) => {
     if (look.rise > 0.5 && look.zoom < 1.05) turnBy(q.x - pinch.x, q.y - pinch.y); else { look.dx += q.x - pinch.x; look.dy += q.y - pinch.y; zoomed(); }
     pinch = q; lastMove = performance.now(); return;
   }
-  lastMove = performance.now();
+  lastMove = performance.now(); S.pen = e.pointerType === 'mouse' && (e.clientX || e.clientY) ? [e.clientX, e.clientY] : null; dirty = true;
   look.tx = (e.clientX / view.w - 0.5) * 2; look.ty = (e.clientY / view.h - 0.5) * 2;
   if (!hold) {
     if (e.pointerType === 'mouse') { const p = at(e); if (prev) strum(prev, p, lastMove, S.tool !== 'pluck'); prev = p; }
@@ -295,7 +296,9 @@ pc.addEventListener('pointermove', (e) => {
       const c = hold.c; if (!B().cords.includes(c)) { B().cords.push(c); hint(''); }
       hold.path.push(p); const n = c.nodes.length; band.moveFree(c.nodes, false, hold.end, p.x, p.y, B().pegs);
       if (c.nodes.length > n) { sound.pluck(90, 0.12, pan(p.x), 'print'); if (e.pointerType === 'touch' && navigator.vibrate) navigator.vibrate(6); }
-      S.hot = new Set(c.nodes.filter((k) => k.p >= 0).map((k) => k.p)); touch();
+      const hot = new Set(c.nodes.filter((k) => k.p >= 0).map((k) => k.p));
+      if (e.pointerType === 'touch' && hot.size > S.hot.size) navigator.vibrate?.(8); // a tick for every peg it catches
+      S.hot = hot; touch();
     } else if (hold.kind === 'peg' && hold.far) { movePeg(hold.g, p.x + hold.dx, p.y + hold.dy); touch(); }
     else if (hold.kind === 'cord' && hold.far) {
       if (!hold.f) grab(p);
@@ -377,6 +380,7 @@ function cancel() {
 pc.addEventListener('pointerup', release);
 pc.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; if (hold && e.pointerId === hold.id) cancel(); });
 pc.addEventListener('pointerleave', () => { if (!hold) prev = null; });
+pc.addEventListener('pointerleave', () => { S.pen = null; dirty = true; });
 pc.addEventListener('contextmenu', (e) => e.preventDefault());
 pc.addEventListener('wheel', (e) => {
   const pinching = e.ctrlKey || e.metaKey; if (embed && !pinching) return; // inside another page, that page scrolls
@@ -459,11 +463,16 @@ const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const go = { rise: { a: 0, b: 0, t0: 0, d: 1 }, lit: { a: 0, b: 0, t0: 0, d: 1 } };
 const aimAt = (k, b, d) => { go[k] = { a: look[k], b, t0: performance.now(), d: calm.matches ? 1 : d }; };
 
+/* tubes catch one after the other: nothing, a flash, a stutter, then it holds */
+const beat = (n) => Math.min(230, 1400 / n);
+const spark = (ms) => (calm.matches || ms > 620 ? 1 : ms < 0 ? 0 : ms < 50 ? 0.9 : ms < 120 ? 0.05 : ms < 170 ? 0.7 : ms < 290 ? 0.12 : 0.6 + 0.4 * ((ms - 290) / 330));
+
 export function scene(t = performance.now()) {
   const m = S.play && playing(t);
   if (m) return { items: m.items, pegs: m.pegs, moving: true };
   const items = itemsOf(B());
   for (const i of items) { i.part = i.c.part; i.amp = ampOf(i.c); i.picked = i.c === S.sel; }
+  if (S.mat === 'light' && look.rise > 0) items.forEach((i, n) => { i.on = spark(t - go.lit.t0 - 260 - n * beat(items.length)); });
   return { items: [...S.ghosts, ...items], pegs: B().pegs };
 }
 
@@ -475,14 +484,12 @@ function tick(t) {
   if (S.tasks.length) { const run = S.tasks; S.tasks = []; const more = run.filter((f) => f(dt)); S.tasks = [...more, ...S.tasks]; }
   if (S.ghosts.length) { for (const g of S.ghosts) g.part = Math.max(0, g.part - dt * 3.4); S.ghosts = S.ghosts.filter((g) => g.part > 0.01); touch(); }
   if (vibrate(dt)) touch();
-  if (S.play) touch();
+  if (S.play || (S.mat === 'light' && look.rise > 0 && t - go.lit.t0 < 2600)) touch();
   if (stage && look.rise > 0 && stage.max !== undefined && stage.tall !== stage.max) { const d = stage.max - (stage.tall ?? stage.max); stage.tall = Math.abs(d) < 0.4 || calm.matches ? stage.max : stage.max - d * Math.exp(-dt * 11); touch(); }
   for (const k of ['rise', 'lit']) {
     const g = go[k]; if (look[k] === g.b) continue;
     const u = Math.min(1, Math.max(0, (t - g.t0) / g.d));
-    let v = g.a + (g.b - g.a) * ease(u);
-    // neon does not fade in, it stutters
-    if (k === 'lit' && g.b === 1 && u < 1) v = u < 0.18 ? 0 : u < 0.24 ? 0.7 : u < 0.36 ? 0.08 : u < 0.44 ? 0.85 : u < 0.52 ? 0.25 : 0.5 + 0.5 * ((u - 0.52) / 0.48);
+    const v = g.a + (g.b - g.a) * ease(u);
     look[k] = u >= 1 ? g.b : v; touch();
   }
   // 3d keeps breathing for a while after the last touch, then rests
@@ -530,7 +537,15 @@ function guides(s) {
     return flatLine(c);
   };
   const flatLine = (c) => { const it = s.items.find((i) => i.c === c); if (!it || !it.segs.length) return null; const P = []; for (const q of it.segs) { if (q.t === 'A') { const n = Math.max(2, Math.ceil(Math.abs(q.da) / 0.15)); for (let i = 0; i < n; i++) { const a = q.a0 + (q.da * i) / n; P.push([q.x + q.r * Math.cos(a), q.y + q.r * Math.sin(a)]); } } else P.push([q.x0, q.y0], [q.x1, q.y1]); } return P.map(([x, y]) => toScreen(x, y)); };
-  if (S.sel) { const p = along(S.sel); if (p) lines.push([p, true]); }
+  let tag = null;
+  if (S.sel) { const p = along(S.sel); if (p) { lines.push([p, true]); if (!hold) tag = p.filter((q) => !q[2]); } }
+  const el = $('#sel'); el.classList.toggle('on', !!(tag && tag.length));
+  if (tag && tag.length) {
+    // over the middle of the cord, or under it when there is no room above
+    const xs = tag.map((q) => q[0]), ys = tag.map((q) => q[1]), half = el.offsetWidth / 2, tall = el.offsetHeight, gap = S.sel.w * view.k * 0.5 + 10;
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2, above = Math.min(...ys) - gap - tall, below = Math.min(Math.max(...ys) + gap, view.area[1] + view.area[3] - tall);
+    el.style.transform = `translate(${Math.round(Math.max(half + 8, Math.min(view.w - half - 8, x)) - half)}px, ${Math.round(above < 56 ? below : above)}px)`;
+  }
   if (hold && hold.kind === 'draw' && hold.far && hold.c) {
     const a = hold.c.nodes[0], b = hold.end; lines.push([[toScreen(a.x, a.y, 0), toScreen(b.x, b.y, 0)], false, 0.55]);
     if (hold.c.neg) { const p = along(hold.c); if (p) lines.push([p, false]); }
@@ -541,6 +556,13 @@ function guides(s) {
     ox.setTransform(dpr, 0, 0, dpr, 0, 0); for (const [c, w] of [[paper, 7], [ink, 3]]) { ox.beginPath(); ox.arc(x, y, Math.max(11, g.r * view.k * 0.5), 0, 7); ox.strokeStyle = c; ox.lineWidth = w; ox.stroke(); }
   }
   ox.setTransform(dpr, 0, 0, dpr, 0, 0); ox.lineJoin = 'round';
+  // the mouse carries the next cord: its colour, its thickness
+  if (S.pen && S.tool === 'draw' && !hold && !S.play) {
+    const n = S.next, r = Math.max(4, ((n.style === 'solid' ? 14 : n.w) / 2) * view.k), s2 = SHEETS[S.doc.sheet];
+    ox.beginPath(); ox.arc(S.pen[0], S.pen[1], r, 0, 7);
+    if (n.neg) { ox.setLineDash([4, 4]); ox.lineWidth = 2; ox.strokeStyle = ink; ox.stroke(); ox.setLineDash([]); }
+    else { ox.fillStyle = s2.inks[n.ink] || ink; ox.fill(); ox.lineWidth = 1.5; ox.strokeStyle = paper; ox.stroke(); }
+  }
   for (const [p, shut, a = 1] of lines) { ox.globalAlpha = a; draw(p, shut); ox.setLineDash([]); ox.lineWidth = 3.4; ox.strokeStyle = paper; ox.stroke(); ox.setLineDash([6, 5]); ox.lineWidth = 1.8; ox.strokeStyle = ink; ox.stroke(); }
   ox.setLineDash([]); ox.globalAlpha = 1;
 }
@@ -573,15 +595,19 @@ function setMat(m) {
     clearTimeout(slow); if ($('#hint').textContent === 'one second') hint('');
     if (S.mat !== m) return;
     if (look.rise < 1) aimAt('rise', 1, 1250);
-    aimAt('lit', m === 'light' ? 1 : 0, m === 'light' ? 1000 : 500);
+    aimAt('lit', m === 'light' ? 1 : 0, m === 'light' ? 420 : 500);
     if (m === 'light') go.lit.t0 += was === 'print' && look.rise < 1 && !calm.matches ? 750 : 0;
+    if (m === 'light' && was !== 'light') B().cords.forEach((c, i, L) => sound.pluck(80 + i * 60, 0.35, 0, 'light', (260 + go.lit.t0 - performance.now() + i * beat(L.length)) / 1000));
     colours(); touch();
     if (S.touched && !S.told) { S.told = true; hint('drag the paper to turn it', 3600); }
   }).catch(() => { clearTimeout(slow); S.mat = 'print'; ui(); colours(); hint(window.AhofStage ? 'no 3d on this device' : 'the 3d didn\u2019t load. try again', 4000); });
 }
+/* how far apart two colours read, 1 to 21 */
+const light = (h) => [1, 3, 5].reduce((sum, i, k) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return sum + [0.2126, 0.7152, 0.0722][k] * (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0);
+const apart = (a, b) => { const x = light(a) + 0.05, y = light(b) + 0.05; return x > y ? x / y : y / x; };
 function colours() {
   const s = SHEETS[S.doc.sheet], dark = S.mat === 'light', r = document.documentElement.style;
-  r.setProperty('--paper', dark ? '#08090A' : s.paper); r.setProperty('--ink', dark ? '#FAFCFD' : s.ink);
+  r.setProperty('--paper', dark ? '#08090A' : s.paper); r.setProperty('--ink', dark ? '#FAFCFD' : s.ink); r.setProperty('--one', s.inks.find((q) => apart(q, dark ? '#08090A' : s.paper) > 2.5) || s.ink);
   $('meta[name=theme-color]').content = dark ? '#08090A' : s.paper;
 }
 
@@ -599,7 +625,7 @@ function ui() {
   if (!S.doc) return;
   const c = target(), s = SHEETS[S.doc.sheet];
   $('#who').textContent = S.sel ? 'this cord' : 'next cord';
-  $('#sel').classList.toggle('on', !!S.sel); $('#weave').disabled = !S.doc.cols;
+  $('#weave').disabled = !S.doc.cols;
   $$('[data-tool]').forEach((b) => press(b, b.dataset.tool === S.tool)); app.dataset.t = S.tool;
   $$('[data-mat]').forEach((b) => press(b, b.dataset.mat === S.mat));
   $$('#inks button').forEach((b, i) => { b.firstChild.style.setProperty('--c', s.inks[i]); press(b, c.ink === i && !c.neg); b.setAttribute('aria-label', s.names[i]); });
