@@ -153,9 +153,9 @@ export class Stage {
     this.uGlow.value = this.glowTex;
 
     const flat = new PlaneGeometry(1, 1);
-    this.floor = new Mesh(flat, new MeshBasicMaterial({ map: this.mapTex, dithering: true }));
+    this.floor = new Mesh(flat, new MeshBasicMaterial({ map: this.mapTex, dithering: !this.lens.on }));
     this.shade = new Mesh(flat, new ShadowMaterial({ opacity: 0.2 })); this.shade.receiveShadow = true;
-    this.halo = new Mesh(flat, new MeshBasicMaterial({ map: this.glowTex, blending: AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, dithering: true }));
+    this.halo = new Mesh(flat, new MeshBasicMaterial({ map: this.glowTex, blending: AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, dithering: !this.lens.on }));
     this.halo.renderOrder = 5;
     this.floor.material.transparent = true; this.floor.renderOrder = -2; this.shade.renderOrder = -1;
     this.mirror = new Group(); this.mirror.scale.z = -1; this.root.add(this.floor, this.shade, this.halo, this.mirror);
