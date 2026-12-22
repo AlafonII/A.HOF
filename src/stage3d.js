@@ -9,7 +9,7 @@ import {
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Lens } from './lens.js';
 import { Glow } from './glow.js';
-import { swing, inkOf, rails, paintCord } from './print.js';
+import { swing, inkOf, rails, paintCord, through, holesOf } from './print.js';
 import { SHEETS } from './compose.js';
 import clip from 'polygon-clipping';
 import { crossings } from './band.js';
@@ -621,9 +621,9 @@ export class Stage {
     const day = 1 - lit;
     // echoes stay printed on the board
     const ground = paper.clone().lerp(night, lit);
-    for (const it of items) if (it.c.echo && !it.c.neg) {
+    const holes = holesOf(items); for (const it of items) if (it.c.echo && !it.c.neg) {
       const q = M / area; m.setTransform(q, 0, 0, q, M / 2 - v.cx * q, M / 2 - v.cy * q);
-      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-15 * e, 17 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.88 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
+      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-15 * e, 17 * e); through(m, holes(it)); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.88 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
       m.setTransform(1, 0, 0, 1, 0, 0);
     }
     if (day > 0.01) { // a cord tints the board next to it, and no further

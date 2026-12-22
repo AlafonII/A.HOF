@@ -78,6 +78,10 @@ function cuts(items) {
 }
 const holesIn = (items, it, m) => (filled(it.c) ? items.filter((q, i) => m.has(q) && m.get(q) === it.c.ink && i > items.indexOf(it)) : []);
 
+/* everything after this leaves the holes open */
+export function through(ctx, holes) { for (const h of holes) { ctx.beginPath(); ctx.rect(-1e4, -1e4, 3e4, 3e4); tracePath(ctx, h.segs, true); ctx.clip('evenodd'); } }
+export const holesOf = (items) => { const m = items.some((i) => i.c.neg) ? cuts(items) : new Map(); return (it) => (m.size ? holesIn(items, it, m) : []); };
+
 /* segs may come from a band or from a morph; both are lists of arcs and lines */
 export function paintCord(ctx, c, segs, color, closed = true, part = 1, turns = null, leaf = null) {
   if (part <= 0) return; // a round cap would leave a dot
@@ -145,16 +149,16 @@ export function paintArt(ctx, items, sheet, opt = {}) {
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; paintCord(ctx, c, segs, S.paper, true, it.part, null, opt.leaf); continue;
     }
     ctx.save();
-    for (const h of m.size ? holesIn(items, it, m) : []) if ((h.part ?? 1) > 0.6) { ctx.beginPath(); ctx.rect(-1e4, -1e4, 3e4, 3e4); tracePath(ctx, h.segs, true); ctx.clip('evenodd'); }
+    const holes = (m.size ? holesIn(items, it, m) : []).filter((h) => (h.part ?? 1) > 0.6);
     ctx.globalCompositeOperation = blendOf(items, it, sheet);
     if (!opt.noEcho) for (let k = c.echo; k > 0; k--) {
       ctx.save();
-      ctx.translate(ECHO.x * k, ECHO.y * k);
+      ctx.translate(ECHO.x * k, ECHO.y * k); through(ctx, holes); // every step has the holes too, so they show it fading away
       ctx.globalCompositeOperation = flat(S);
       paintCord(ctx, c, segs, step(color, S, k), it.closed !== false, it.part, it.turns, opt.leaf);
       ctx.restore();
     }
-    ctx.globalAlpha = S.blend === 'source-over' ? 0.94 : 1;
+    through(ctx, holes); ctx.globalAlpha = S.blend === 'source-over' ? 0.94 : 1;
     paintCord(ctx, c, segs, color, it.closed !== false, it.part, it.turns, opt.leaf);
     ctx.restore();
   }

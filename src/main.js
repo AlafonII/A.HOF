@@ -120,7 +120,7 @@ function zoomAt(f, x, y) {
 /* the board with its cords and echoes: what has to fit */
 function extent(b = B(), doc = S.doc) {
   let wide = 24, echo = 0; for (const c of b.cords) { if (c.style !== 'solid') wide = Math.max(wide, c.w); echo = Math.max(echo, c.echo); }
-  const [x0, y0, x1, y1] = bounds(b, doc), m = b.r + wide / 2 + 6; return [x0 - m - echo * 15, y0 - m, x1 + m, y1 + m + echo * 17];
+  const [x0, y0, x1, y1] = bounds(b, doc), m = b.pegs.reduce((a, g) => (g.off ? a : Math.max(a, g.r)), b.r) + wide / 2 + 6; return [x0 - m - echo * 15, y0 - m, x1 + m, y1 + m + echo * 17];
 }
 /* the standing board, seen from where it is now, fills the same rectangle */
 function fit3d(tilt) {
@@ -525,7 +525,7 @@ function watch(list) {
 }
 
 /* ---- writing: a word, letter by letter, in whatever material is showing ---- */
-const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], cream: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
+const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], cream: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], orange: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
 const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
 /* the first cord you add should show: an ink this poster has not used, that mixes well with what is there */
@@ -1020,7 +1020,7 @@ function build() {
     try { const o = JSON.parse(await f.text()); const doc = o.format === 'ahof-project' ? importClassic(o) : decode(JSON.stringify(o.ahof)); if (!doc.boards.length) throw 0; enter(doc); if (o.mat && o.mat !== S.mat) setMat(o.mat); colours(); commit(); ui(); } catch { hint('that is not an a.hof drawing', 3500); }
   };
   const P = $('#plates');
-  for (const n of [15, 18, 61, 37, 10, 13, 38, 62]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
+  for (const n of [79, 63, 15, 117, 37, 113, 18, 10]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
 
   // a mouse click leaves no focus behind, so space keeps meaning play
   document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help')) closePops(); } });
