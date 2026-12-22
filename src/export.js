@@ -26,13 +26,22 @@ function shot(cv, s, area, o) {
     o.paintBoard(c, s, v, 1, sheet, 0);
     return;
   }
-  stage.r.setPixelRatio(1); stage.r.setSize(cv.width, cv.height, false);
+  stage.resize(cv.width, cv.height, 1);
   stage.tilt = o.tilt || [0.5 + look.lean, 0.2 + look.spin]; stage.rise = 1;
   // one camera for the whole loop, wide enough for every board in it
   if (!o.cam || o.cam.w !== cv.width) { Object.assign(stage.view, v); stage.stack(s.items, s.pegs); const p = cv.width * 0.05, q = cv.height * 0.05; o.cam = { ...v, ...stage.fit(stage.tilt, v, [p, q, cv.width - 2 * p, cv.height - 2 * q], o.outer, 99) }; }
   Object.assign(stage.view, o.cam); stage.lit = S.mat === 'light' ? 1 : 0;
   stage.aim(); stage.set({ items: s.items, pegs: s.pegs, sheet }); stage.render();
   c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(stage.r.domElement, 0, 0);
+}
+/* the same frame, exposed again and again until the shadows go soft. Slow phones stop sooner. */
+async function expose(cv, o, most = 96) {
+  const t0 = performance.now(), breathe = () => new Promise((ok) => setTimeout(ok));
+  for (let i = 0; i < most; i++) {
+    o.stage.develop(most); const t = performance.now() - t0; if (i > 32 && t > 7000) break;
+    if (i % 4 === 3) { o.hint(`${Math.round((i / most) * 100)}%`); o.stage.r.getContext().finish(); await breathe(); if (o.job.stop) return false; }
+  }
+  o.stage.lens.show(o.stage.lit); cv.getContext('2d').drawImage(o.stage.r.domElement, 0, 0); return true;
 }
 const canvasFor = (area, long) => { const c = document.createElement('canvas'), k = long / Math.max(area[2], area[3]); c.width = 2 * Math.round((area[2] * k) / 2); c.height = 2 * Math.round((area[3] * k) / 2); return c; };
 
@@ -63,6 +72,7 @@ async function render(kind, o, b, area) {
   const { S, hint } = o;
   if (kind === 'png') {
     const cv = canvasFor(area, S.mat === 'print' ? 4000 : 3000); shot(cv, { items: itemsOf(b), pegs: b.pegs }, area, o);
+    if (o.stage && !(await expose(cv, o))) return 'stopped';
     return give(await new Promise((ok) => cv.toBlob(ok, 'image/png')), 'png');
   }
   const L = loop(S), breathe = () => new Promise((ok) => setTimeout(ok));

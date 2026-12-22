@@ -4,39 +4,39 @@ import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Group, Mesh, InstancedMesh, BufferGeometry, BufferAttribute,
   LatheGeometry, PlaneGeometry, ExtrudeGeometry, SphereGeometry, Shape, Vector2, Vector3, Matrix4, Raycaster, Plane,
   MeshPhysicalMaterial, MeshStandardMaterial, MeshBasicMaterial, ShadowMaterial, DirectionalLight, HemisphereLight,
-  CanvasTexture, SRGBColorSpace, RepeatWrapping, PCFSoftShadowMap, AdditiveBlending, PMREMGenerator, DynamicDrawUsage,
+  CanvasTexture, DataTexture, DoubleSide, LinearMipmapLinearFilter, LinearFilter, SRGBColorSpace, RepeatWrapping, PCFSoftShadowMap, AdditiveBlending, PMREMGenerator, DynamicDrawUsage,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Lens } from './lens.js';
 import { swing, inkOf, rails, paintCord } from './print.js';
 import { SHEETS } from './compose.js';
 import clip from 'polygon-clipping';
 
-const RADIAL = 14;
+const RADIAL = 20;
+const WHITE = new Color('#fff');
 const MAXPTS = 1600;
 const FOV = 26;
 const SQUASH = 0.84; // cords are pressed a little flat, and pack by the same amount
 
-/* A braided sleeve, as a normal map: two sets of strands crossing over and under. */
+/* A braided sleeve: strands crossing over and under, each one spun from fibres.
+   Red and green hold the slope, blue a little noise, alpha the height. */
 function braid() {
-  const N = 128, h = new Float32Array(N * N);
+  const N = 256, h = new Float32Array(N * N), z = new Float32Array(N * N);
+  const fibre = (across, along, k) => 0.5 + 0.5 * Math.sin((across * 7 + along * 1.5 + k) * Math.PI * 2);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const u = x / N, v = y / N;
-    const a = (u + v) * 2, b = (u - v) * 2 + 4;
-    const fa = Math.abs((a % 1) - 0.5) * 2, fb = Math.abs((b % 1) - 0.5) * 2;
-    const over = (Math.floor(a) + Math.floor(b)) % 2 === 0;
-    const sa = Math.sqrt(Math.max(0, 1 - fa * fa)), sb = Math.sqrt(Math.max(0, 1 - fb * fb));
-    h[y * N + x] = over ? Math.max(sa, sb * 0.55) : Math.max(sb, sa * 0.55);
+    const u = x / N, v = y / N, a = (u + v) * 2, b = (u - v) * 2 + 4;
+    const fa = Math.abs((a % 1) - 0.5) * 2, fb = Math.abs((b % 1) - 0.5) * 2, over = (Math.floor(a) + Math.floor(b)) % 2 === 0;
+    const sa = Math.sqrt(Math.max(0, 1 - fa * fa)) * (0.55 + 0.45 * Math.sin((b % 1) * Math.PI)), sb = Math.sqrt(Math.max(0, 1 - fb * fb)) * (0.55 + 0.45 * Math.sin((a % 1) * Math.PI));
+    const A = over ? sa : sa * 0.5, Bb = over ? sb * 0.5 : sb, top = A > Bb;
+    const f = top ? fibre(a % 1, b, 0) : fibre(b % 1, a, 0.3);
+    z[y * N + x] = f; h[y * N + x] = Math.max(A, Bb) * (0.9 + 0.1 * f);
   }
-  const c = document.createElement('canvas'); c.width = c.height = N;
-  const x = c.getContext('2d'), im = x.createImageData(N, N);
+  const d = new Uint8Array(N * N * 4), at = (a, b) => h[((b + N) % N) * N + ((a + N) % N)];
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const at = (a, b) => h[((b + N) % N) * N + ((a + N) % N)];
-    const dx = (at(i - 1, j) - at(i + 1, j)) * 2.2, dy = (at(i, j - 1) - at(i, j + 1)) * 2.2;
-    const L = Math.hypot(dx, dy, 1), k = (j * N + i) * 4;
-    im.data[k] = (dx / L * 0.5 + 0.5) * 255; im.data[k + 1] = (dy / L * 0.5 + 0.5) * 255; im.data[k + 2] = (1 / L * 0.5 + 0.5) * 255; im.data[k + 3] = 255;
+    const dx = (at(i - 1, j) - at(i + 1, j)) * 5, dy = (at(i, j - 1) - at(i, j + 1)) * 5, L = Math.hypot(dx, dy, 1), k = (j * N + i) * 4;
+    d[k] = (dx / L * 0.5 + 0.5) * 255; d[k + 1] = (dy / L * 0.5 + 0.5) * 255; d[k + 2] = (1 / L * 0.5 + 0.5) * 255; d[k + 3] = Math.min(1, at(i, j)) * 255;
   }
-  x.putImageData(im, 0, 0);
-  const t = new CanvasTexture(c); t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = 4;
+  const t = new DataTexture(d, N, N); t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = LinearMipmapLinearFilter; t.magFilter = LinearFilter; t.needsUpdate = true;
   return t;
 }
 
@@ -55,6 +55,22 @@ class Pyramid {
     return this.c[to];
   }
 }
+
+/* Beech, cut across: rings round a heart that is never quite in the middle, pores
+   on the end, long grain down the side. No two pegs are alike. */
+const WOOD = `
+float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h1(i), h1(i + vec2(1., 0.)), f.x), mix(h1(i + vec2(0., 1.)), h1(i + 1.), f.x), f.y); }
+vec3 wood(vec3 q, vec2 id) {
+  float s = h1(id), a = s * 6.283; vec2 heart = vec2(cos(a), sin(a)) * (.5 + 1.3 * h1(id + 7.));
+  vec2 p = q.xy - heart; float r = length(p) + .16 * n2(p * 2.1 + s * 40.) + .02 * n2(p * 14.);
+  float ring = fract(r * (3.4 + 2.6 * h1(id + 3.)) + .5 * n2(vec2(r * 3., s))); ring = smoothstep(0., .75, ring) * (1. - smoothstep(.88, 1., ring));
+  float pore = smoothstep(.62, .95, n2(q.xy * 30. + s * 90.));
+  float end = 1. - .13 * ring - .09 * pore;
+  float side = 1. - .13 * n2(vec2(atan(q.y, q.x) * 9. + s * 30., q.z * 1.2)) - .1 * n2(vec2(atan(q.y, q.x) * 34., q.z * 2.5 + s * 9.));
+  float v = mix(side * smoothstep(-.12, .22, q.z), end, step(.86, q.z)) * (.95 + .13 * s);
+  return vec3(pow(v, .8), v, pow(v, 1.3)); // darker wood is redder
+}`;
 
 const CAP = new SphereGeometry(1, 18, 12);
 class Tube {
@@ -111,13 +127,14 @@ export class Stage {
   constructor(canvas) {
     this.r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.r.shadowMap.enabled = true; this.r.shadowMap.type = PCFSoftShadowMap; this.r.shadowMap.autoUpdate = false;
+    this.lens = new Lens(this.r);
     this.scene = new Scene();
     this.cam = new PerspectiveCamera(FOV, 1, 10, 20000);
     const pm = new PMREMGenerator(this.r);
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.03).texture;
     this.root = new Group(); this.scene.add(this.root);
     this.key = new DirectionalLight(0xffffff, 2.1); this.key.castShadow = true;
-    this.key.shadow.mapSize.set(2048, 2048); this.key.shadow.radius = 5; this.key.shadow.bias = -0.0006; this.key.shadow.normalBias = 0.5;
+    this.key.shadow.mapSize.set(2048, 2048); this.key.shadow.radius = 5; this.key.shadow.bias = -0.00025; this.key.shadow.normalBias = 0.12;
     this.hemi = new HemisphereLight(0xffffff, 0xffffff, 0.5);
     this.root.add(this.key, this.key.target, this.hemi);
     this.uLit = { value: 0 }; this.uGlow = { value: null }; this.uArea = { value: new Vector3() };
@@ -135,15 +152,18 @@ export class Stage {
     this.shade = new Mesh(flat, new ShadowMaterial({ opacity: 0.2 })); this.shade.receiveShadow = true;
     this.halo = new Mesh(flat, new MeshBasicMaterial({ map: this.glowTex, blending: AdditiveBlending, transparent: true, depthWrite: false, depthTest: false, dithering: true }));
     this.halo.renderOrder = 5;
-    this.root.add(this.floor, this.shade, this.halo);
+    this.floor.material.transparent = true; this.floor.renderOrder = -2; this.shade.renderOrder = -1;
+    this.mirror = new Group(); this.mirror.scale.z = -1; this.root.add(this.floor, this.shade, this.halo, this.mirror);
 
-    this.pegMat = new MeshStandardMaterial({ roughness: 0.62 });
+    this.pegMat = new MeshStandardMaterial({ roughness: 0.62, shadowSide: DoubleSide });
     this.pegMat.onBeforeCompile = (s) => {
       s.uniforms.uLit = this.uLit; s.uniforms.uGlow = this.uGlow; s.uniforms.uArea = this.uArea;
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vL;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = (instanceMatrix * vec4(position, 1.)).xyz; vL = position;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vL; uniform float uLit; uniform sampler2D uGlow; uniform vec3 uArea;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nvec3 near = texture2D(uGlow, vB.xy / uArea.z + .5).rgb; float cap = step(.97, vL.z);\ntotalEmissiveRadiance += (near * (.12 + cap * .16) + (near * .9 + .05) * cap * smoothstep(.86, .93, length(vL.xy)) + cap * .012) * uLit;\ndiffuseColor.rgb *= 1. - .9 * uLit;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vL; uniform float uLit; uniform sampler2D uGlow; uniform vec3 uArea;' + WOOD)
+        .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 grain = wood(vL, floor(vB.xy / 50. + .5)); diffuseColor.rgb *= mix(grain, vec3(1.), uLit);')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor + (1. - grain.g) * .4, .5, uLit);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nvec3 near = texture2D(uGlow, vB.xy / uArea.z + .5).rgb; float cap = step(.86, vL.z);\ntotalEmissiveRadiance += (near * (.12 + cap * .16) + (near * .9 + .05) * cap * smoothstep(.86, .93, length(vL.xy)) + cap * .012) * uLit;\ndiffuseColor.rgb *= 1. - .9 * uLit;');
     };
     const p = [[0, 1], [0.8, 1], [0.88, 0.992], [0.95, 0.965], [0.99, 0.92], [1, 0.87], [1, 0]].map(([x, y]) => new Vector2(x, y)).reverse();
     this.pegGeo = new LatheGeometry(p, 72); this.pegGeo.rotateX(Math.PI / 2);
@@ -155,24 +175,25 @@ export class Stage {
   }
 
   cordMat() {
-    const m = new MeshPhysicalMaterial({ roughness: 0.52, normalMap: this.braid, sheen: 0.35, sheenRoughness: 0.5 });
-    m.normalScale.set(0.85, 0.85);
+    const m = new MeshPhysicalMaterial({ roughness: 0.68, normalMap: this.braid, sheen: 0.55, sheenRoughness: 0.45, specularIntensity: 0.6, shadowSide: DoubleSide });
+    m.normalScale.set(0.9, 0.9);
     m.uPulse = { value: 0 }; m.uOn = { value: 1 };
     m.onBeforeCompile = (s) => {
       s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse; s.uniforms.uOn = m.uOn;
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn;')
+        .replace('#include <map_fragment>', '#include <map_fragment>\nfloat deep = texture2D(normalMap, vNormalMapUv).a; diffuseColor.rgb *= mix(.7 + .42 * deep, 1., uLit);')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, uLit));')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
           vec3 hue = diffuseColor.rgb;
-          vec3 neon = mix(hue * (.16 + .9 * facing), mix(hue, vec3(1.), .72), smoothstep(.72, 1., facing) * (.78 + .22 * uPulse));
+          vec3 neon = mix(hue * (.3 + 1.1 * facing), mix(hue, vec3(1.), .34) * 1.9, smoothstep(.74, 1., facing) * (.8 + .2 * uPulse));
           totalEmissiveRadiance += neon * uLit * (.04 + .96 * uOn) * (1. + .7 * uPulse);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
     return m;
   }
 
-  resize(w, h, dpr) { this.r.setPixelRatio(dpr); this.r.setSize(w, h, false); this.view.w = w; this.view.h = h; }
+  resize(w, h, dpr) { this.r.setPixelRatio(dpr); this.r.setSize(w, h, false); this.lens.size(Math.round(w * dpr), Math.round(h * dpr)); this.view.w = w; this.view.h = h; }
 
   /* camera: matches the flat print pixel for pixel when tilt and rise are 0 */
   aim() {
@@ -295,6 +316,8 @@ export class Stage {
       if (this.pegs) this.root.remove(this.pegs);
       this.pegs = new InstancedMesh(this.pegGeo, this.pegMat, pegs.length + 40);
       this.pegs.castShadow = this.pegs.receiveShadow = true; this.pegs.frustumCulled = false; this.root.add(this.pegs);
+      if (this.under) this.mirror.remove(this.under);
+      this.under = new InstancedMesh(this.pegGeo, this.pegMat, pegs.length + 40); this.under.instanceMatrix = this.pegs.instanceMatrix; this.under.frustumCulled = false; this.mirror.add(this.under);
     }
     // a peg that a slab covers is not there: nothing may glint through
     const cuts = shown.map((it, i) => (it.c.neg && it.closed !== false && (it.part ?? 1) > 0.5 ? { i, poly: this.polygon(it) } : null)).filter((q) => q && q.poly.length > 3);
@@ -347,15 +370,16 @@ export class Stage {
       const pieces = over.length ? this.outside(n, over, it.closed !== false) : [[this.P, n, it.closed !== false]];
       for (const [Q, qn, shut] of pieces) for (const o of k.off) {
         const tube = (this.tubes[t] ||= this.newTube()); t++;
-        tube.mesh.visible = true;
+        tube.mesh.visible = tube.twin.visible = true;
         // a cord that has not moved since the last frame is left as it is
         const key = still ? [sigOf(it), sig, cutSig, up, o, it.part ?? 1, qn, v.cx, v.cy].join() : 0;
         if (!key || tube.key !== key) tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1);
         tube.key = key; const m = tube.mesh.material;
-        m.color.copy(col); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1;
+        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1;
       }
     }
-    for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;
+    for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = this.tubes[t].twin.visible = false;
+    this.mirror.visible = lit > 0.02; this.floor.material.opacity = 1 - 0.15 * lit;
     for (; b < this.slabs.length; b++) this.slabs[b].visible = false;
 
     // the ground: paper, with what the cords do to it (shade and tint, or glow)
@@ -364,7 +388,7 @@ export class Stage {
     this.uArea.value.z = area; this.uLit.value = lit;
     this.paintGround(shown, sheet, area, paper, night);
     for (const q of [this.floor, this.shade, this.halo]) q.scale.set(area, area, 1);
-    this.shade.position.z = 0.4; this.halo.position.z = now * up + 2;
+    this.shade.position.z = 0.15; this.halo.position.z = now * up + 2;
     this.shade.material.color.copy(paper).multiplyScalar(0.12); this.shade.material.opacity = 0.34 * (1 - lit) * Math.min(1, up * 1.5);
     let long = 0; for (const it of shown) if (it.c.style !== 'solid') long += (it.T || 0) * it.c.w;
     const dim = Math.min(1, (area * area * 0.075) / Math.max(1, long));
@@ -387,7 +411,10 @@ export class Stage {
     return out.map((r) => [Float32Array.from(r), r.length / 3, false]);
   }
 
-  newTube() { const t = new Tube(this.cordMat()); this.root.add(t.mesh); return t; }
+  newTube() {
+    const t = new Tube(this.cordMat()); this.root.add(t.mesh);
+    t.twin = new Mesh(t.g, t.mesh.material); t.twin.frustumCulled = false; this.mirror.add(t.twin); return t;
+  }
   newSlab() {
     const m = new MeshPhysicalMaterial({ roughness: 0.5, specularIntensity: 0.35 }); m.uPulse = { value: 0 }; m.uOn = { value: 1 };
     m.onBeforeCompile = (s) => {
@@ -467,8 +494,33 @@ export class Stage {
 
   dispose() { this.r.dispose(); this.r.forceContextLoss(); }
 
-  render() { this.r.render(this.scene, this.cam); }
+  /* One frame, now. */
+  render() { this.lens.now(this.scene, this.cam, this.lit); }
+
+  /* One more exposure of the same moment. The lamp is a soft box and the sky a dome:
+     every exposure lights the board from one more point of them, and from one more
+     point of the lens. After a few dozen the shadows are those of a real room. */
+  develop(most = 72) {
+    const n = this.lens.n; if (n >= most) return false;
+    const k = this.key, was = [k.position.clone(), k.intensity, this.shade.material.opacity, this.hemi.intensity, k.shadow.radius], lit = this.lit, R = this.uArea.value.z * 0.5;
+    const u = halton(n + 1, 2), v = halton(n + 1, 3), w = halton(n + 1, 5), q = halton(n + 1, 7), sky = n % 2 === 1;
+    if (lit < 0.99) {
+      if (sky) { const r = Math.sqrt(u) * 0.97, a = v * Math.PI * 2; k.position.set(r * Math.cos(a) * R * 2, r * Math.sin(a) * R * 2, Math.sqrt(1 - r * r) * R * 2 + 1); k.intensity = 0.95 * (1 - lit); this.shade.material.opacity = 0.85 * (1 - lit); }
+      else { const r = Math.sqrt(u) * R * 0.3, a = v * Math.PI * 2; k.position.x += r * Math.cos(a); k.position.y += r * Math.sin(a); k.intensity = 2.75 * (1 - lit); this.shade.material.opacity = 0.68 * (1 - lit); }
+      this.hemi.intensity *= 0.55; k.shadow.radius = 1.5; this.r.shadowMap.needsUpdate = true;
+    }
+    const V = this.view, D = this.cam.position.z, lens = D * 0.0035, la = w * Math.PI * 2, lr = Math.sqrt(q) * lens, dx = lr * Math.cos(la), dy = lr * Math.sin(la), P = this.cam.projectionMatrix.elements;
+    const pw = this.lens.w, ph = this.lens.h, e8 = P[8], e9 = P[9];
+    P[8] += (-P[0] * dx) / D + ((halton(n + 1, 11) - 0.5) * 2) / pw; P[9] += (-P[5] * dy) / D + ((halton(n + 1, 13) - 0.5) * 2) / ph;
+    this.cam.position.x += dx; this.cam.position.y += dy; this.cam.updateMatrixWorld(true); this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
+    this.lens.more(this.scene, this.cam, lit);
+    P[8] = e8; P[9] = e9; this.cam.position.x -= dx; this.cam.position.y -= dy; this.cam.updateMatrixWorld(true); this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
+    k.position.copy(was[0]); k.intensity = was[1]; this.shade.material.opacity = was[2]; this.hemi.intensity = was[3]; k.shadow.radius = was[4]; this.r.shadowMap.needsUpdate = lit < 0.99;
+    return true;
+  }
 }
+
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
 /* Ink that is black by day burns white at night. */
 const isBlack = (c) => 0.21 * c.r + 0.72 * c.g + 0.07 * c.b < 0.02;

@@ -517,7 +517,7 @@ function playing(t) {
 }
 
 /* ---- the frame ---- */
-let last = performance.now();
+let last = performance.now(), slow = 0;
 const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const go = { rise: { a: 0, b: 0, t0: 0, d: 1 }, lit: { a: 0, b: 0, t0: 0, d: 1 } };
 const aimAt = (k, b, d) => { go[k] = { a: look[k], b, t0: performance.now(), d: calm.matches ? 1 : d }; };
@@ -551,16 +551,14 @@ function tick(t) {
     const v = g.a + (g.b - g.a) * ease(u);
     look[k] = u >= 1 ? g.b : v; touch();
   }
-  // 3d keeps breathing for a while after the last touch, then rests
-  if (look.rise > 0) {
-    const idle = t - lastMove > 25000, sway = calm.matches ? 0 : 1;
-    if (!idle && sway && !hold) {
-      const auto = matchMedia('(hover: none)').matches;
-      const gx = auto ? Math.sin(t / 2600) * 0.8 : look.tx, gy = auto ? Math.cos(t / 3300) * 0.6 : look.ty;
-      const f = 1 - Math.exp(-dt * 3.2); look.px += (gx - look.px) * f; look.py += (gy - look.py) * f; dirty = true;
-    }
+  // the board leans with the mouse or the phone. When both are still, the picture develops.
+  if (look.rise > 0 && !calm.matches && !hold) {
+    const free = matchMedia('(hover: none)').matches && !S.tilt, live = t - lastMove < 3200;
+    const gx = free ? (live ? Math.sin(t / 1500) * 0.7 : 0) : look.tx, gy = free ? (live ? Math.cos(t / 1900) * 0.5 : 0) : look.ty;
+    const f = 1 - Math.exp(-dt * 4), ex = gx - look.px, ey = gy - look.py;
+    if (Math.abs(ex) + Math.abs(ey) > 0.006) { look.px += ex * f; look.py += ey * f; dirty = true; }
   }
-  if (!dirty) return;
+  if (!dirty) { if (stage && look.rise === 1 && !hold && !S.play && slow < 5) { if (stage.develop(72)) slow = dt >= 0.05 ? slow + 1 : 0; } return; } // a phone that struggles is left alone
   draw(t, dt); dirty = !!(cam && cam.going && look.rise > 0); geo = false;
 }
 
