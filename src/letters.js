@@ -12,7 +12,7 @@ D ##./#.#/#.#/#.#/#.#/#.#/##.
 E ###/#../#../###/#../#../###
 F ###/#../#../###/#../#../#..
 G .###/#.../#.../#.##/#..#/#..#/.###
-H #.#/#.#/#.#/###/#.#/#.#/#.#
+H #..#/#..#/#..#/####/#..#/#..#/#..#
 I #/#/#/#/#/#/#
 J ..#/..#/..#/..#/..#/#.#/###
 K #..#/#.#./##../#.../##../#.#./#..#
@@ -25,7 +25,7 @@ Q ###./#.#./#.#./#.#./#.#./#.#./####
 R ###/#.#/#.#/##./##./#.#/#.#
 S .##/#../#../###/..#/..#/##.
 T ###/.#./.#./.#./.#./.#./.#.
-U #.#/#.#/#.#/#.#/#.#/#.#/###
+U #..#/#..#/#..#/#..#/#..#/#..#/####
 V #.#/#.#/#.#/#.#/#.#/#.#/.#.
 W #...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#
 X #.#/#.#/#.#/.#./#.#/#.#/#.#
@@ -67,7 +67,7 @@ export function lines(text, aspect) {
   let best = [t], top = size([t]);
   const chars = [...t];
   const walk = (from, left, L) => {
-    if (left === 0) { const last = chars.slice(from).join('').trim(); if (!last) return; const all = [...L, last]; let s = size(all); for (let i = 0, p = 0; i < all.length - 1; i++) { p = chars.join('').indexOf(all[i], p) + all[i].length; if (chars[p] !== ' ') s *= t.includes(' ') ? 0.62 : 0.8; } if (s > top) { top = s; best = all; } return; }
+    if (left === 0) { const last = chars.slice(from).join('').trim(); if (!last) return; const all = [...L, last]; let s = size(all); for (let i = 0, p = 0; i < all.length - 1; i++) { p = chars.join('').indexOf(all[i], p) + all[i].length; if (chars[p] !== ' ') s *= t.includes(' ') ? 0.62 : 0.5; } if (s > top) { top = s; best = all; } return; }
     for (let i = from + 1; i < chars.length; i++) { const l = chars.slice(from, i).join('').trim(); if (l) walk(i, left - 1, [...L, l]); }
   };
   for (let n = 1; n < Math.min(4, chars.length); n++) walk(0, n, []);

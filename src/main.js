@@ -413,7 +413,7 @@ pc.addEventListener('wheel', (e) => {
 /* the 3d can be taken away at any time (a sleeping phone): go flat, and build it again when asked */
 sc.addEventListener('webglcontextlost', lost);
 function lost(e) {
-  e.preventDefault(); if (!stage) return;
+  e.preventDefault(); if (!stage) return; takeDown();
   stage = stageLoading = null; const fresh = sc.cloneNode(); sc.replaceWith(fresh); sc = fresh; sc.addEventListener('webglcontextlost', lost);
   look.rise = look.lit = go.rise.b = go.lit.b = 0; if (S.mat !== 'print') { setMat('print'); hint('the 3d fell asleep. press cord to wake it', 5000); }
 }
@@ -469,7 +469,7 @@ const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6
 const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
 function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
-function pill() { $('#weave').textContent = app.classList.contains('writing') ? 'done' : say.value.trim() ? 'send' : 'weave'; }
+function pill() { $('#weave').textContent = app.classList.contains('writing') ? 'done' : say.value.trim() ? 'send' : 'shuffle'; app.classList.toggle('worded', !!S.word); }
 function spell(raw) {
   const t = clean(raw), had = S.word || '';
   if (t.trim() === had.trim()) return;
@@ -493,7 +493,7 @@ async function send() {
 function writing(on) {
   if (on === app.classList.contains('writing')) return;
   app.classList.toggle('writing', on); pill(); S.soft = fit = true; dirty = true;
-  if (!on) { clearTimeout(timer); commit(); relay(); }
+  if (!on) { clearTimeout(timer); commit(); relay(); if (S.word && !S.shown && matchMedia('(pointer: coarse)').matches) { S.shown = true; hint('now hang it on a wall', 6000); } }
 }
 /* the free space changed shape: break the lines again */
 function relay() {
@@ -516,28 +516,36 @@ function poster() {
 }
 const aim = (t, ms) => { const a = $('#aim'); clearTimeout(aim.t); a.textContent = t; a.classList.toggle('on', !!t); if (ms) aim.t = setTimeout(() => a.classList.remove('on'), ms); };
 async function hangUp() {
-  if (S.wall) return; hands(); settle(); stop(); pick(null); closePops(); hint('');
-  const w = new Wall({ size: () => { const [a, b, c, d] = extent(), m = S.mat === 'print' ? 130 : 0; return [c - a + m, d - b + m]; } }), cam = w.open(); // asked for right away: a phone only listens to a tap
-  try { await need3d(); } catch { w.close(); return hint('no 3d on this device', 4000); }
-  app.classList.add('walled'); S.hanging = w; aim('');
-  try { await cam; } catch { if (S.hanging === w) aim('no camera here. pick a photo of a wall'); return; }
-  if (S.hanging === w) begin(w);
+  if (S.wall || S.hanging) return; hands(); settle(); stop(); pick(null); closePops(); hint('');
+  const w = (S.hanging = new Wall({ size: () => { const [a, b, c, d] = extent(), m = S.mat === 'print' ? 130 : 0; return [c - a + m, d - b + m]; } })), cam = w.open(); // asked for right away: a phone only listens to a tap
+  app.classList.add('walled'); aim(''); $('meta[name=theme-color]').content = '#08090A'; $('#shutter').focus({ focusVisible: false });
+  try { history.pushState({ wall: 1 }, ''); S.stepped = true; } catch { /* a page that may not */ } // the phone's own back closes the camera, not the site
+  try { await need3d(); } catch { takeDown(); return hint('no 3d on this device', 4000); }
+  try { await cam; } catch { if (S.hanging === w && !S.wall) aim('the camera is off. pick a photo of a wall'); return; }
+  if (S.hanging === w && !w.photo) begin(w);
 }
 function begin(w) {
-  S.wall = w; look.zoom = 1; stage.hang(w); poster(); fit = true; touch(); aim(w.photo ? 'drag, pinch, twist' : 'tap where you want it', 3600);
+  S.wall = w; look.zoom = 1; stage.hang(w); poster(); fit = true; touch(); aim(w.photo ? 'drag, pinch, twist' : w.sense ? 'tap where you want it' : 'hold still, then drag it into place', 3600);
   if (S.mat === 'print') { look.rise = go.rise.b = 0; } else if (!calm.matches) { go.rise = { a: 0, b: 1, t0: performance.now() + 250, d: 1250 }; look.rise = 0; if (S.mat === 'light') { look.lit = 0; aimAt('lit', 1, 420); go.lit.t0 += 1300; } }
 }
 function takeDown() {
-  const w = S.wall || S.hanging; if (!w) return; w.close(); S.wall = S.hanging = null; app.classList.remove('walled'); sc.style.width = '';
-  stage.hang(null); look.rise = go.rise.b = S.mat === 'print' ? 0 : 1; look.lit = go.lit.b = S.mat === 'light' ? 1 : 0; pc.width = 1; fit = true; touch(); ui();
+  const w = S.wall || S.hanging; if (!w) return; w.close(); S.wall = S.hanging = S.shot = null; app.classList.remove('walled'); sc.style.width = ''; $('#shutter').classList.remove('share'); $('#wall').classList.remove('snap'); colours(); relay(); $('#hang').focus({ focusVisible: false });
+  if (S.stepped) { S.stepped = false; if (history.state?.wall) history.back(); }
+  stage?.hang(null); look.rise = go.rise.b = S.mat === 'print' ? 0 : 1; look.lit = go.lit.b = S.mat === 'light' ? 1 : 0; pc.width = 1; fit = true; touch(); ui();
 }
 /* the shutter: hold the picture still, let it develop, hand it over */
 async function snap() {
-  const w = S.wall; if (!w || w.still) return; w.still = true; $('#wall').classList.add('snap');
-  await new Promise((ok) => setTimeout(ok, 60)); const t0 = performance.now(); draw(t0, 0); stage.lens.n = 0;
-  for (let i = 0; i < 64 && (i < 16 || performance.now() - t0 < 2500); i++) { stage.develop(64); if (i % 4 === 3) await new Promise((ok) => requestAnimationFrame(ok)); }
-  stage.lens.show(look.lit); const blob = await new Promise((ok) => sc.toBlob(ok, 'image/jpeg', 0.94));
-  $('#wall').classList.remove('snap'); const said = await give(blob, 'jpg'); if (said) aim('saved', 2000); w.still = false; dirty = geo = true;
+  const w = S.wall, el = $('#wall'); if (!w) return $('#wallfile').click();
+  if (S.shot) { const b = S.shot; S.shot = null; $('#shutter').classList.remove('share'); aim(''); return void give(b, 'jpg'); }
+  if (w.still) return; w.still = true; el.classList.add('snap');
+  try {
+    await new Promise((ok) => setTimeout(ok, 60)); const t0 = performance.now(); draw(t0, 0); stage.lens.n = 0;
+    for (let i = 0; i < 64 && (i < 16 || performance.now() - t0 < 1600); i++) { stage.develop(64); if (i % 4 === 3) { await new Promise((ok) => requestAnimationFrame(ok)); if (S.wall !== w) return; } }
+    stage.lens.show(look.lit); const blob = await new Promise((ok) => sc.toBlob(ok, 'image/jpeg', 0.94)); if (S.wall !== w || !blob) return;
+    el.classList.remove('snap'); const said = await give(blob, 'jpg');
+    if (said === 'again') { S.shot = blob; $('#shutter').classList.add('share'); aim('tap again to share it'); } else if (said) aim(said, 2000);
+  } catch { aim('that didn\u2019t work. try again', 3000); }
+  finally { el.classList.remove('snap'); w.still = false; dirty = geo = true; }
 }
 function wallHands() {
   const el = $('#wall'), at = new Map(); let gap = 0, slant = 0, far = false;
@@ -552,7 +560,9 @@ function wallHands() {
   el.onwheel = (e) => { e.preventDefault(); S.wall?.scale(Math.exp(-e.deltaY * 0.0016)); };
   $('#wallfile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; const w = S.wall || S.hanging; if (!f || !w) return; try { await w.pick(f); begin(w); } catch { aim('that photo won\u2019t open', 3000); } };
   $('#hang').onclick = hangUp; $('#down').onclick = takeDown; $('#shutter').onclick = snap; $('#photo').onclick = () => $('#wallfile').click();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.wall && !S.wall.photo) S.wall.src.play?.().catch(() => {}); });
+  // coming back to the page: the phone may have taken the camera away meanwhile
+  document.addEventListener('visibilitychange', async () => { const w = S.wall; if (document.hidden || !w || w.photo) return; try { if (await w.wake()) { if (S.wall === w) stage.hang(w); } } catch { if (S.wall === w) aim('the camera is off. pick a photo of a wall'); } });
+  addEventListener('popstate', () => { if (S.wall || S.hanging) { S.stepped = false; takeDown(); } });
 }
 
 /* ---- boards ---- */
@@ -620,6 +630,7 @@ function tick(t) {
     look[k] = u >= 1 ? g.b : v; touch();
   }
   if (S.wall) { if (S.wall.step(dt) && !S.wall.still) draw(t, dt); geo = false; return; }
+  { const want = hold || S.key != null || (S.pen && S.tool !== 'pluck') ? 1 : 0; if (look.ring !== want && look.rise < 1) { const d = want - (look.ring ?? 0); look.ring = Math.abs(d) < 0.02 || calm.matches ? want : (look.ring ?? 0) + d * (1 - Math.exp(-dt * 9)); dirty = true; } }
   // the board leans with the mouse or the phone. When both are still, the picture develops.
   if (look.rise > 0 && !calm.matches && !hold) {
     const free = matchMedia('(hover: none)').matches && !S.tilt, live = t - lastMove < 3200;
@@ -648,7 +659,7 @@ function draw(t, dt) {
   pc.style.opacity = flat;
   if (flat > 0) {
     px.setTransform(1, 0, 0, 1, 0, 0); px.fillStyle = SHEETS[S.doc.sheet].paper; px.fillRect(0, 0, pc.width, pc.height);
-    paintBoard(px, s, view, dpr, S.doc.sheet, 1, S.hot);
+    paintBoard(px, s, view, dpr, S.doc.sheet, 1, S.hot, look.ring);
   }
   guides(s);
 }
@@ -694,9 +705,9 @@ function guides(s) {
   ox.setLineDash([]); ox.globalAlpha = 1;
 }
 
-export function paintBoard(ctx, s, v, scale, sheet, pegs, hot) {
+export function paintBoard(ctx, s, v, scale, sheet, pegs, hot, ring = 1) {
   const k = v.k * scale; ctx.setTransform(k, 0, 0, k, v.ox * scale - v.cx * k, v.oy * scale - v.cy * k);
-  const under = pegs ? () => paintPegs(ctx, s.pegs, SHEETS[sheet].ink, 0.75 * pegs, hot, 1 / v.k) : null;
+  const under = pegs ? () => paintPegs(ctx, s.pegs, SHEETS[sheet].ink, 0.75 * pegs, hot, 1 / v.k, ring) : null;
   under && under(); paintArt(ctx, s.items, sheet, { pegs: under });
 }
 
@@ -861,8 +872,8 @@ function build() {
   say.onblur = () => writing(false);
   say.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); say.blur(); } };
   window.visualViewport?.addEventListener('resize', () => { if (app.classList.contains('writing')) { S.soft = fit = true; dirty = true; scrollTo(0, 0); } });
-  $('#sound').onclick = () => { const on = sound.toggle(); press($('#sound'), on); if (on) { B().cords.forEach((c, i) => setTimeout(() => ring(c, 10, 0.7), i * 130)); hint('every cord is a string', 3200); } };
-  $('#save').onclick = () => S.saving ? (S.saving.stop = true) : pop('#save', '#savebox'); $('#help').onclick = () => pop('#help', '#helpbox');
+  $('#sound').onclick = () => { const on = sound.toggle(); press($('#sound'), on); if (on) { B().cords.forEach((c, i) => setTimeout(() => ring(c, 10, 0.7), i * 130)); hint('drag across the cords to play', 3200); } };
+  $('#save').onclick = () => S.again ? (again => { S.again = null; $('#save').textContent = 'save'; hint(''); again(); })(S.again) : S.saving ? (S.saving.stop = true) : pop('#save', '#savebox'); $('#help').onclick = () => pop('#help', '#helpbox');
   $('#edit').onclick = () => { const on = app.classList.toggle('editing'); hint(''); $('#edit').textContent = on ? 'done' : 'edit'; $('#edit').setAttribute('aria-expanded', on); fit = true; };
   $$('[data-save]').forEach((b) => (b.onclick = () => doSave(b.dataset.save)));
   $('#file').onchange = async (e) => {
@@ -889,7 +900,7 @@ function build() {
       ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, 0: straighten, h: () => { if (embed) return; app.classList.toggle('bare'); fit = true; }, escape: () => { if (S.wall || S.hanging) return takeDown(); if (S.saving) { S.saving.stop = true; return; } const o = app.classList.contains('popped'); closePops(true); if (o) return; cancel(); S.path = []; if (app.classList.contains('bare') && !embed) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
     if (f) { e.preventDefault(); f(); }
   });
-  addEventListener('resize', () => { fit = true; dirty = true; if (!app.classList.contains('writing')) relay(); });
+  addEventListener('resize', () => { fit = true; dirty = true; if (!app.classList.contains('writing') && !S.wall && !S.hanging) relay(); });
   addEventListener('hashchange', () => { if (!openLink() && S.guest && past.length) step(past, future); }); // back brings your own drawing back
   pc.addEventListener('focus', () => { if (pc.matches(':focus-visible') && S.key == null) { S.key = B().pegs.findIndex((g) => !g.off); dirty = true; } });
   pc.addEventListener('blur', () => { dirty = true; });
@@ -926,8 +937,8 @@ async function doSave(kind) {
   // work from a copy: you can keep drawing while it saves
   const job = (S.saving = { stop: false }), copy = { doc: decode(encode(S.doc)), at: S.at, mat: S.mat, shape: S.shape };
   $('#save').textContent = 'stop';
-  try { const said = await save(kind, { S: copy, look: { ...look }, job, hint, paintBoard, extent, need3d }); hint(said || '', 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
-  S.saving = null; $('#save').textContent = 'save'; if (document.activeElement === document.body) $('#save').focus({ focusVisible: false });
+  try { const said = await save(kind, { small: matchMedia('(pointer: coarse)').matches, S: copy, look: { ...look }, job, hint, paintBoard, extent, need3d }); if (said?.again) { S.again = said.again; hint('tap share', 6000); } else hint(said || '', 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
+  S.saving = null; $('#save').textContent = S.again ? 'share' : 'save'; if (document.activeElement === document.body) $('#save').focus({ focusVisible: false });
   touch();
 }
 

@@ -19,6 +19,8 @@ const cross = ([a, b, c], [d, e, f]) => [b * f - c * e, c * d - a * f, a * e - b
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const LONG = 64 * RAD; // the long side of what a phone camera sees
 
+const ASK = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
+
 export class Wall {
   constructor({ size }) {
     this.size = size; this.q = [0, 0, 0, 1]; this.goal = null; this.at = null; this.room = [1, 1, 1]; this.sense = false; this.still = false;
@@ -29,15 +31,23 @@ export class Wall {
   /* has to be called from a tap */
   async open() {
     const ask = window.DeviceOrientationEvent?.requestPermission, may = ask ? ask.call(DeviceOrientationEvent).catch(() => 'no') : 'granted';
-    const cam = navigator.mediaDevices?.getUserMedia ? navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }) : Promise.reject(new Error('no camera'));
+    const cam = navigator.mediaDevices?.getUserMedia ? navigator.mediaDevices.getUserMedia(ASK) : Promise.reject(new Error('no camera'));
     cam.catch(() => {});
     await may; addEventListener('deviceorientation', this.heard);
-    const stream = await cam; if (this.shut) { stream.getTracks().forEach((t) => t.stop()); return; }
-    const v = document.createElement('video'); v.playsInline = v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = stream; this.stream = stream;
-    await v.play(); await new Promise((ok) => (v.videoWidth ? ok() : (v.onloadeddata = ok)));
+    await this.film(cam);
     // the compass needs a moment to say where it is
     for (let i = 0; i < 12 && !this.goal; i++) await new Promise((ok) => setTimeout(ok, 40));
-    this.use(v, v.videoWidth, v.videoHeight);
+    if (!this.photo) this.use(this.tape, this.tape.videoWidth, this.tape.videoHeight);
+  }
+  async film(cam) {
+    const stream = await cam; if (this.shut || this.photo) { stream.getTracks().forEach((t) => t.stop()); throw new Error('too late'); }
+    const v = document.createElement('video'); v.playsInline = v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = stream; this.release(); this.stream = stream; this.tape = v;
+    await v.play(); await new Promise((ok) => (v.videoWidth ? ok() : (v.onloadeddata = ok)));
+  }
+  /* true when there is a new picture to show */
+  async wake() {
+    if (this.stream?.getVideoTracks()[0]?.readyState === 'live') { await this.src.play(); return false; }
+    await this.film(navigator.mediaDevices.getUserMedia(ASK)); this.src = this.tape; return true;
   }
   async pick(file) {
     const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
@@ -62,7 +72,7 @@ export class Wall {
     const n = flat ? [0, -Math.sign(mid[1]), 0] : unit([-mid[0], 0, -mid[2]]);
     let up = [0, 1, 0]; if (flat) { const u = turned(this.q, [0, 1, 0]); up = unit([u[0], 0, u[2]]); }
     const [bw, bh] = this.size(), t = Math.tan((this.lens(W, H).fov * RAD) / 2);
-    const far = this.at ? this.at.far : Math.max(bw / (0.8 * 2 * t * (W / H)), bh / (0.74 * 2 * t));
+    const far = this.at ? this.at.far : Math.max(bw / (0.62 * 2 * t * (W / H)), bh / (0.58 * 2 * t));
     // everything on the same wall is as far as the wall is
     const across = Math.max(0.35, -dot(d, n)), depth = this.at ? this.at.far : far; this.at = { p: d.map((v) => (v * depth) / across), n, up, right: cross(up, n), far };
   }

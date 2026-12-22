@@ -119,13 +119,13 @@ const LETTERS = {
 const TALL = {
   a: ['###', '#.#', '#.#', '###', '#.#', '#.#', '#.#'],
   '.': ['#'],
-  h: ['#.#', '#.#', '#.#', '###', '#.#', '#.#', '#.#'],
+  h: ['#..#', '#..#', '#..#', '####', '#..#', '#..#', '#..#'],
   o: ['###', '#.#', '#.#', '#.#', '#.#', '#.#', '###'],
   f: ['###', '#..', '#..', '###', '#..', '#..', '#..'],
 };
 function sign(p, portrait) {
-  const at = portrait ? { a: [0, 0], '.': [3, 6], h: [4, 0], o: [0, 7], f: [4, 7] } : { a: [0, 0], '.': [3, 6], h: [4, 0], o: [7, 0], f: [10, 0] };
-  const cols = portrait ? 7 : 13, rows = portrait ? 14 : 7, b = board(cols, rows, p.r);
+  const at = portrait ? { a: [0, 0], '.': [3, 6], h: [4, 0], o: [0, 7], f: [4, 7] } : { a: [0, 0], '.': [3, 6], h: [4, 0], o: [8, 0], f: [11, 0] };
+  const cols = portrait ? 8 : 14, rows = portrait ? 14 : 7, b = board(cols, rows, p.r);
   Object.entries(at).forEach(([ch, [x, y]], i) => { for (const n of bandsOf(glyph(TALL[ch]).map(([a, c]) => [a + x, c + y]), b.pegs)) b.cords.push(cord(n, { ink: p.inks[i], w: p.w })); });
   return { cols, rows, sheet: p.sheet, boards: [b] };
 }
@@ -142,7 +142,7 @@ function letter(ch, ink) {
 
 /* The plates: finished boards to start from. Each is made, never stored. */
 export const PLATES = [
-  { id: 'sign', name: 'a.hof, as a sign', sheet: 'white', cols: 13, rows: 7, sign: true, w: 20, r: 30, inks: [0, 6, 1, 2, 3] },
+  { id: 'sign', name: 'a.hof, as a sign', sheet: 'white', cols: 14, rows: 7, sign: true, w: 20, r: 30, inks: [0, 6, 1, 2, 3] },
   { id: 'cord', name: 'five cords on white', sheet: 'white', cols: 7, rows: 5, seed: 13, n: 5, w: 26, r: 37, inks: [0, 1, 2, 3, 4] },
   { id: 'red', name: 'red echo on black', sheet: 'black', cols: 6, rows: 6, seed: 5, n: 2, w: 34, r: 36, inks: [0, 0], echo: 3 },
   { id: 'sun', name: 'orange on yellow', sheet: 'yellow', cols: 6, rows: 6, seed: 23, n: 5, w: 36, r: 36, inks: [0, 1, 0, 2, 0] },

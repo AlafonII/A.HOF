@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>a.hof by AXLN</title>
-<meta name="description" content="Pull a cord round some pegs. Print it, build it, or light it.">
+<meta name="description" content="Write your name in cord, then light it up.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#FAFCFD">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M9 5h14a6 6 0 0 1 0 12c-4 0-4 10-8 10H9A6 6 0 0 1 9 15' fill='none' stroke='%23F56400' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -55,7 +55,7 @@
     <dl>
       <dt>D M K</dt><dd>draw, move, pluck</dd>
       <dt>1 2 3</dt><dd>print, cord, light</dd>
-      <dt>W</dt><dd>weave a new one</dd>
+      <dt>W</dt><dd>shuffle the cords</dd>
       <dt>Z</dt><dd>undo</dd>
       <dt>shift Z</dt><dd>redo</dd>
       <dt>[ ]</dt><dd>thinner, thicker</dd>
@@ -80,16 +80,16 @@
     <button data-mat="light">light</button>
   </div>
 
-  <div id="wall" aria-label="your wall"><p id="aim" aria-live="polite"></p></div>
+  <div id="wall" role="group" aria-label="your wall, through the camera"><p id="aim" aria-live="polite"></p></div>
   <div id="bar">
     <button id="down">back</button>
-    <button id="shutter" aria-label="take the picture"><i></i></button>
+    <button id="shutter" aria-label="take the picture"><i></i><b>share</b></button>
     <button id="photo">photo</button>
     <input type="file" id="wallfile" accept="image/*" hidden>
   </div>
 
   <div class="foot">
-    <div class="duo"><input id="say" class="say" type="text" maxlength="24" placeholder="your name" aria-label="write a word in cord" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><button id="weave" class="big">weave</button></div>
+    <div class="duo"><input id="say" class="say" type="text" maxlength="24" placeholder="your name" aria-label="write a word in cord" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><button id="weave" class="big">shuffle</button></div>
     <div class="boards" id="boards" role="group" aria-label="boards"></div>
     <div class="keys" id="boardkeys"></div>
   </div>

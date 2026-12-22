@@ -106,17 +106,17 @@ export function paintArt(ctx, items, sheet, opt = {}) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-export function paintPegs(ctx, pegs, color, alpha, hot, px = 1) {
+export function paintPegs(ctx, pegs, color, alpha, hot, px = 1, ring = 1) {
   if (alpha <= 0) return;
   ctx.strokeStyle = ctx.fillStyle = color;
   for (let i = 0; i < pegs.length; i++) {
     const g = pegs[i];
     if (g.off) continue;
     const h = hot && hot.has(i);
-    ctx.globalAlpha = alpha * (h ? 1 : 0.42);
+    ctx.globalAlpha = alpha * (h ? 1 : 0.42 * ring);
     ctx.lineWidth = (h ? 2 : 1) * px;
     ctx.beginPath(); ctx.arc(g.x, g.y, Math.max(0, g.r), 0, TAU); ctx.stroke();
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = alpha * (h ? 1 : 0.45 + 0.55 * ring);
     ctx.beginPath(); ctx.arc(g.x, g.y, (h ? 3.4 : 1.8) * px, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = 1;

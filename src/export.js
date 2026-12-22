@@ -6,7 +6,7 @@ import { encode, morph, toSVG } from './doc.js';
 /* on a phone the picture goes to the share sheet, where it can reach photos or a friend */
 export async function give(blob, ext) {
   const f = new File([blob], 'a.hof.' + ext, { type: blob.type });
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return ''; } catch (e) { if (e.name === 'AbortError') return ''; } }
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return ''; } catch (e) { if (e.name === 'AbortError') return ''; if (e.name === 'NotAllowedError' && !navigator.userActivation?.isActive) return 'again'; } } // too long since the tap
   down(blob, ext); return 'saved';
 }
 const down = (blob, ext) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `a.hof-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
@@ -57,7 +57,13 @@ function loop(S) {
   return { T: n * (still + go), at(t) { const i = Math.floor(t / (still + go)) % n, u = Math.max(0, (t % (still + go)) - still) / go; if (!u) return { items: itemsOf(L[i]), pegs: L[i].pegs }; return ms[i](u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2); } };
 }
 
+/* a film takes longer to make than a phone remembers the tap, so it may ask for a second one */
 export async function save(kind, o) {
+  let last; o.give = async (blob, ext) => { last = [blob, ext]; return give(blob, ext); };
+  const said = await make(kind, o); return said === 'again' ? { again: () => give(...last) } : said;
+}
+async function make(kind, o) {
+  const { give } = o;
   const { S, hint } = o;
   if (kind === 'file') return give(new Blob([JSON.stringify({ ahof: JSON.parse(encode(S.doc)), mat: S.mat })], { type: 'application/json' }), 'json');
   const b = S.doc.boards[S.at], all = kind === 'gif' || kind === 'video' ? S.doc.boards : [b], E = all.map((q) => o.extent(q));
@@ -69,9 +75,9 @@ export async function save(kind, o) {
 }
 
 async function render(kind, o, b, area) {
-  const { S, hint } = o;
+  const { S, hint, give } = o;
   if (kind === 'png') {
-    const cv = canvasFor(area, S.mat === 'print' ? 4000 : 3000); shot(cv, { items: itemsOf(b), pegs: b.pegs }, area, o);
+    const cv = canvasFor(area, S.mat === 'print' ? 4000 : o.small ? 2000 : 3000); shot(cv, { items: itemsOf(b), pegs: b.pegs }, area, o);
     if (o.stage && !(await expose(cv, o))) return 'stopped';
     return give(await new Promise((ok) => cv.toBlob(ok, 'image/png')), 'png');
   }
