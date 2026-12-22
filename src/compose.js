@@ -6,11 +6,11 @@ export const PITCH = 100; // distance between pegs, in board units
 /* A sheet is a paper and the inks that work on it. The interface takes its own
    colour from the sheet, so the tool always looks like the print. */
 export const SHEETS = {
-  white: { paper: '#FAFCFD', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#F98BC5', '#4DB8EC', '#FAD51E', '#35C98A', '#8A5BE8', '#15181B'], names: ['orange', 'pink', 'blue', 'yellow', 'green', 'violet', 'black'] },
-  black: { paper: '#0C0C0D', ink: '#FAFCFD', blend: 'screen', inks: ['#E8291C', '#8F1410', '#F56400', '#FAFCFD', '#6E7479', '#2B6BF3', '#F7C51E'], names: ['red', 'dark red', 'orange', 'white', 'grey', 'blue', 'yellow'] },
-  yellow: { paper: '#FFE61F', ink: '#1A1712', blend: 'multiply', inks: ['#FF8A1F', '#F4511E', '#F56400', '#1A1712', '#EF7BB0', '#29A3DB', '#FFFFFF'], names: ['light orange', 'vermilion', 'orange', 'black', 'pink', 'blue', 'white'] },
-  blue: { paper: '#1F3FE0', ink: '#FFFFFF', blend: 'source-over', inks: ['#FFFFFF', '#FF8FC6', '#F56400', '#8FD4FF', '#0B1A66', '#FFE61F', '#37D39B'], names: ['white', 'pink', 'orange', 'pale blue', 'navy', 'yellow', 'green'] },
-  stone: { paper: '#C9CED2', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#15181B', '#FFFFFF', '#5C6B78', '#D8344A', '#2F6FD6', '#F3C623'], names: ['orange', 'black', 'white', 'slate', 'red', 'blue', 'yellow'] },
+  white: { peg: '#D9BE97', paper: '#FAFCFD', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#F98BC5', '#4DB8EC', '#FAD51E', '#35C98A', '#8A5BE8', '#15181B'], names: ['orange', 'pink', 'blue', 'yellow', 'green', 'violet', 'black'] },
+  black: { peg: '#2A2B2E', paper: '#0C0C0D', ink: '#FAFCFD', blend: 'screen', inks: ['#E8291C', '#8F1410', '#F56400', '#FAFCFD', '#6E7479', '#2B6BF3', '#F7C51E'], names: ['red', 'dark red', 'orange', 'white', 'grey', 'blue', 'yellow'] },
+  yellow: { peg: '#E3B400', paper: '#FFE61F', ink: '#1A1712', blend: 'multiply', inks: ['#FF8A1F', '#F4511E', '#F56400', '#1A1712', '#EF7BB0', '#29A3DB', '#FFFFFF'], names: ['light orange', 'vermilion', 'orange', 'black', 'pink', 'blue', 'white'] },
+  blue: { peg: '#3E5BF0', paper: '#1F3FE0', ink: '#FFFFFF', blend: 'source-over', inks: ['#FFFFFF', '#FF8FC6', '#F56400', '#8FD4FF', '#0B1A66', '#FFE61F', '#37D39B'], names: ['white', 'pink', 'orange', 'pale blue', 'navy', 'yellow', 'green'] },
+  stone: { peg: '#D9BE97', paper: '#C9CED2', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#15181B', '#FFFFFF', '#5C6B78', '#D8344A', '#2F6FD6', '#F3C623'], names: ['orange', 'black', 'white', 'slate', 'red', 'blue', 'yellow'] },
 };
 
 export function makePegs(cols, rows, r) {
@@ -87,19 +87,22 @@ export function weave(board, cols, rows, opt = {}) {
   const area = cols * rows, pegs = board.pegs, out = [];
   const seen = new Map();
   for (let i = 0; i < n; i++) {
-    let best = null, score = -1e9;
-    for (let k = 0; k < 10; k++) {
+    let best = null, score = -1e9, nodes = null;
+    for (let k = 0; k < 14; k++) {
       const size = Math.max(3, Math.round((area / n) * (0.85 + rnd() * 0.75)));
       const cells = wander(cols, rows, size, bulk, rnd);
       const xs = cells.map((c) => c[0]), ys = cells.map((c) => c[1]);
       const spread = Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys);
       let s = spread * 0.7;
       for (const c of cells) s += [1.4, 0.25, -1.2, -3][Math.min(3, seen.get(c.join()) || 0)];
-      if (s > score) { score = s; best = cells; }
+      // long quiet lines: every slight kink past a peg counts against it
+      const line = bandsOf(cells, pegs).sort((a, b) => b.length - a.length)[0]; if (!line) continue;
+      if (opt.style !== 'solid') for (const q of line) if (q.s < 0.4) s -= 1.1;
+      if (s > score) { score = s; best = cells; nodes = line; }
     }
+    if (!nodes) continue;
     for (const c of best) seen.set(c.join(), (seen.get(c.join()) || 0) + 1);
-    const nodes = bandsOf(best, pegs).sort((a, b) => b.length - a.length)[0];
-    if (nodes) out.push(cord(nodes, { ink: opt.inks ? opt.inks[i % opt.inks.length] : i, w: opt.w ?? 24, style: opt.style ?? 'line', echo: opt.echo ?? 0 }));
+    out.push(cord(nodes, { ink: opt.inks ? opt.inks[i % opt.inks.length] : i, w: opt.w ?? 24, style: opt.style ?? 'line', echo: opt.echo ?? 0 }));
   }
   return out;
 }
@@ -111,6 +114,21 @@ const LETTERS = {
   o: ['####', '#..#', '#..#', '#..#', '####'],
   f: ['####', '#...', '###.', '#...', '#...'],
 };
+
+/* the sign: tall letters, one tube each */
+const TALL = {
+  a: ['###', '#.#', '#.#', '###', '#.#', '#.#', '#.#'],
+  '.': ['#'],
+  h: ['#.#', '#.#', '#.#', '###', '#.#', '#.#', '#.#'],
+  o: ['###', '#.#', '#.#', '#.#', '#.#', '#.#', '###'],
+  f: ['###', '#..', '#..', '###', '#..', '#..', '#..'],
+};
+function sign(p, portrait) {
+  const at = portrait ? { a: [0, 0], '.': [3, 6], h: [4, 0], o: [0, 7], f: [4, 7] } : { a: [0, 0], '.': [3, 6], h: [4, 0], o: [7, 0], f: [10, 0] };
+  const cols = portrait ? 7 : 13, rows = portrait ? 14 : 7, b = board(cols, rows, p.r);
+  Object.entries(at).forEach(([ch, [x, y]], i) => { for (const n of bandsOf(glyph(TALL[ch]).map(([a, c]) => [a + x, c + y]), b.pegs)) b.cords.push(cord(n, { ink: p.inks[i], w: p.w })); });
+  return { cols, rows, sheet: p.sheet, boards: [b] };
+}
 
 export function board(cols, rows, r = 37) { return { r, pegs: makePegs(cols, rows, r), cords: [] }; }
 
@@ -124,16 +142,17 @@ function letter(ch, ink) {
 
 /* The plates: finished boards to start from. Each is made, never stored. */
 export const PLATES = [
-  { id: 'cord', name: 'five cords on white', sheet: 'white', cols: 7, rows: 5, seed: 11, n: 5, w: 26, r: 37, inks: [0, 1, 2, 3, 4] },
+  { id: 'sign', name: 'a.hof, as a sign', sheet: 'white', cols: 13, rows: 7, sign: true, w: 20, r: 30, inks: [0, 6, 1, 2, 3] },
+  { id: 'cord', name: 'five cords on white', sheet: 'white', cols: 7, rows: 5, seed: 13, n: 5, w: 26, r: 37, inks: [0, 1, 2, 3, 4] },
   { id: 'red', name: 'red echo on black', sheet: 'black', cols: 6, rows: 6, seed: 5, n: 2, w: 34, r: 36, inks: [0, 0], echo: 3 },
-  { id: 'sun', name: 'orange on yellow', sheet: 'yellow', cols: 6, rows: 6, seed: 21, n: 5, w: 36, r: 36, inks: [0, 1, 0, 2, 0] },
-  { id: 'solid', name: 'solid shapes on grey', sheet: 'stone', cols: 5, rows: 5, seed: 8, n: 3, w: 24, r: 40, inks: [0, 1, 2], style: 'solid', bulk: 0.8 },
-  { id: 'rail', name: 'triple lines on blue', sheet: 'blue', cols: 7, rows: 5, seed: 31, n: 4, w: 44, r: 38, inks: [0, 1, 2, 3], style: 'inline' },
+  { id: 'sun', name: 'orange on yellow', sheet: 'yellow', cols: 6, rows: 6, seed: 23, n: 5, w: 36, r: 36, inks: [0, 1, 0, 2, 0] },
+  { id: 'rail', name: 'triple lines on blue', sheet: 'blue', cols: 7, rows: 5, seed: 34, n: 4, w: 44, r: 38, inks: [0, 1, 2, 3], style: 'inline' },
   { id: 'a.hof', name: 'the letters a h o f', sheet: 'white', cols: 4, rows: 5, letters: 'ahof', style: 'solid', inks: [6, 6, 6, 0] },
 ];
 
 /* On a phone the board stands up: columns and rows swap. */
 export function plate(p, portrait) {
+  if (p.sign) return sign(p, portrait);
   let { cols, rows } = p;
   if (portrait && cols > rows) [cols, rows] = [rows, cols];
   else if (portrait && cols === rows && !p.letters) { cols = Math.min(5, cols); rows = cols + 2; }

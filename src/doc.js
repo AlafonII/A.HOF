@@ -1,7 +1,7 @@
 /* The document: saving, links, old project files, morphs and SVG. */
 import { pack, unpack, trace, outline, radii, solve, loosen, release } from './band.js';
 import { makePegs, cord, SHEETS, PITCH } from './compose.js';
-import { inkOf, rails, itemsOf } from './print.js';
+import { inkOf, rails, itemsOf, blendOf } from './print.js';
 
 const STYLES = ['line', 'inline', 'solid'];
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -152,16 +152,16 @@ function dOf(segs, off = 0) {
   return d + 'Z';
 }
 export function toSVG(b, sheet, box) {
-  const S = SHEETS[sheet]; let art = '', masks = '', m = 0;
+  const S = SHEETS[sheet]; let art = '';
   for (const { c, segs } of itemsOf(b)) {
     if (!segs.length) continue;
-    const col = inkOf(c, sheet), k = rails(c.w);
+    const col = inkOf(c, sheet), k = rails(c.w), mode = blendOf(col, S), blend = mode === 'source-over' ? 'normal' : mode;
     const shape = (color) => c.style === 'solid' ? `<path d="${dOf(segs)}" fill="${color}"/>`
       : `<path d="${c.style === 'inline' ? k.off.map((o) => dOf(segs, o)).join('') : dOf(segs)}" fill="none" stroke="${color}" stroke-width="${f2(c.style === 'inline' ? k.w : c.w)}" stroke-linejoin="round"/>`;
-    if (c.neg) { masks += `<mask id="m${m}" maskUnits="userSpaceOnUse" x="${box[0]}" y="${box[1]}" width="${box[2]}" height="${box[3]}"><rect x="${box[0]}" y="${box[1]}" width="${box[2]}" height="${box[3]}" fill="#fff"/>${shape('#000')}</mask>`; art = `<g mask="url(#m${m++})">${art}</g>`; continue; }
-    for (let e = c.echo; e > 0; e--) art += `<g transform="translate(${-11 * e} ${13 * e})" opacity="${f2(0.52 ** e)}" style="mix-blend-mode:${S.blend === 'source-over' ? 'normal' : S.blend}">${shape(col)}</g>`;
-    art += `<g style="mix-blend-mode:${S.blend === 'source-over' ? 'normal' : S.blend}">${shape(col)}</g>`;
+    if (c.neg) { art += shape(S.paper); continue; }
+    for (let e = c.echo; e > 0; e--) art += `<g transform="translate(${-11 * e} ${13 * e})" opacity="${f2(0.52 ** e)}" style="mix-blend-mode:${blend}">${shape(col)}</g>`;
+    art += `<g style="mix-blend-mode:${blend}">${shape(col)}</g>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.map(f2).join(' ')}"><defs>${masks}</defs><rect x="${f2(box[0])}" y="${f2(box[1])}" width="${f2(box[2])}" height="${f2(box[3])}" fill="${S.paper}"/><g style="isolation:isolate">${art}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.map(f2).join(' ')}"><rect x="${f2(box[0])}" y="${f2(box[1])}" width="${f2(box[2])}" height="${f2(box[3])}" fill="${S.paper}"/><g style="isolation:isolate">${art}</g></svg>`;
 }
 export { outline, radii };

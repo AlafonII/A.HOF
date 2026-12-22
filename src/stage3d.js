@@ -145,28 +145,27 @@ export class Stage {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vL; uniform float uLit; uniform sampler2D uGlow; uniform vec3 uArea;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nvec3 near = texture2D(uGlow, vB.xy / uArea.z + .5).rgb; float cap = step(.97, vL.z);\ntotalEmissiveRadiance += (near * (.12 + cap * .16) + (near * .9 + .05) * cap * smoothstep(.86, .93, length(vL.xy)) + cap * .012) * uLit;\ndiffuseColor.rgb *= 1. - .9 * uLit;');
     };
-    const p = [[0, 0.9], [0.09, 0.9], [0.1, 0.97], [0.12, 1], [0.93, 1], [0.985, 0.985], [1, 0.95], [1, 0.9], [1, 0]].map(([x, y]) => new Vector2(x, y)).reverse();
+    const p = [[0, 1], [0.8, 1], [0.88, 0.992], [0.95, 0.965], [0.99, 0.92], [1, 0.87], [1, 0]].map(([x, y]) => new Vector2(x, y)).reverse();
     this.pegGeo = new LatheGeometry(p, 72); this.pegGeo.rotateX(Math.PI / 2);
     this.pegs = null; this.tubes = []; this.slabs = [];
     this.ray = new Raycaster();
     this.P = new Float32Array(MAXPTS * 3);
     this.view = { cx: 0, cy: 0, k: 1, ox: 0, oy: 0, w: 100, h: 100 };
-    this.tilt = [0, 0]; this.rise = 1; this.lit = 0;
+    this.tilt = [0, 0]; this.rise = 1; this.lit = 0; this.mem = new Map(); this.sig = '';
   }
 
   cordMat() {
     const m = new MeshPhysicalMaterial({ roughness: 0.52, normalMap: this.braid, sheen: 0.35, sheenRoughness: 0.5 });
     m.normalScale.set(0.85, 0.85);
-    m.uPulse = { value: 0 }; m.uGain = { value: 1 };
+    m.uPulse = { value: 0 };
     m.onBeforeCompile = (s) => {
-      s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse; s.uniforms.uGain = m.uGain;
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uGain;')
+      s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, uLit));')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
           vec3 hue = diffuseColor.rgb;
           vec3 neon = mix(hue * (.16 + .9 * facing), mix(hue, vec3(1.), .72), smoothstep(.72, 1., facing) * (.78 + .22 * uPulse));
-          neon = mix(vec3(.62) * smoothstep(.42, .08, facing), neon, uGain);
           totalEmissiveRadiance += neon * uLit * (1. + .7 * uPulse);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
@@ -202,7 +201,19 @@ export class Stage {
      there, touching but never entering it, then eased so it climbs and falls the
      way a stretched cord would. Later cords go on top, and so does the later half
      of a cord that crosses itself. */
-  stack(items, pegs) {
+  stack(all, pegs) {
+    const items = all.filter((i) => !i.ghost), sig = items.map(sigOf).join() + '|' + pegs.length;
+    if (sig !== this.sig) {
+      this.sig = sig; const was = this.mem; this.mem = new Map();
+      this.max = this.lay(items, pegs);
+      for (const it of items) { const { X, Y, Z, A, D, T, n, th, z } = it; this.mem.set(it.c, { X, Y, Z, A, D, T, n, th, z }); }
+      for (const it of all) if (it.ghost && was.has(it.c)) this.mem.set(it.c, was.get(it.c));
+    }
+    for (const it of all) Object.assign(it, this.mem.get(it.c) || { z: 3 });
+    return this.max;
+  }
+
+  lay(items, pegs) {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const g of pegs) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y); x1 = Math.max(x1, g.x); y1 = Math.max(y1, g.y); }
     const C = 5, M = 130; x0 -= M; y0 -= M; const W = Math.ceil((x1 - x0 + M) / C), Hh = Math.ceil((y1 - y0 + M) / C);
@@ -271,7 +282,7 @@ export class Stage {
   set({ items, pegs, sheet, hot }) {
     const S = SHEETS[sheet], v = this.view, up = this.rise, lit = this.lit;
     const shown = items.filter((i) => !i.c.hide && i.segs.length);
-    const top = this.stack(shown, pegs);
+    const top = this.stack(shown, pegs), now = this.tall ?? top;
     this.top = top;
     const paper = new Color(S.paper), night = paper.clone().lerp(new Color('#050607'), 0.998);
     const ground = paper.clone().lerp(night, lit);
@@ -285,12 +296,16 @@ export class Stage {
       this.pegs = new InstancedMesh(this.pegGeo, this.pegMat, pegs.length + 40);
       this.pegs.castShadow = this.pegs.receiveShadow = true; this.pegs.frustumCulled = false; this.root.add(this.pegs);
     }
-    const M = new Matrix4(), base = paper.clone().lerp(new Color('#ffffff'), 0.07).multiplyScalar(0.9), hc = new Color(S.inks[0]);
+    // a peg that a slab covers is not there: nothing may glint through
+    const cuts = shown.map((it, i) => (it.c.neg && it.closed !== false && (it.part ?? 1) > 0.5 ? { i, poly: this.polygon(it) } : null)).filter((q) => q && q.poly.length > 3);
+    const slabs = shown.map((it, i) => (it.c.style === 'solid' && !it.c.neg && it.closed !== false && (it.part ?? 1) > 0.9 ? { i, poly: this.polygon(it) } : null)).filter(Boolean);
+    const under = (g) => !lines && slabs.some((q) => within(q.poly, g.x - v.cx, v.cy - g.y) && !cuts.some((k) => k.i > q.i && within(k.poly, g.x - v.cx, v.cy - g.y)));
+    const M = new Matrix4(), base = new Color(S.peg), hc = new Color(S.inks[0]);
     this.pegMat.color.set('#fff');
     this.feet = [];
     for (let i = 0; i < this.pegs.instanceMatrix.count; i++) {
-      const g = pegs[i], r = g && !g.off ? Math.max(9, g.r - wide / 2 - 0.6) : 0;
-      const h = Math.max(0.01, (lines ? Math.max(26, top + 5) : 9) * up);
+      const g = pegs[i], r = g && !g.off && !under(g) ? Math.max(8, Math.min(g.r * 0.62, g.r - wide / 2 - 0.6)) : 0;
+      const h = Math.max(0.01, (lines ? Math.max(26, (this.tall ?? top) + 4) : 9) * up);
       M.makeScale(r || 1e-4, r || 1e-4, h);
       if (r) this.feet.push([g.x, g.y, r + 3]);
       if (g) M.setPosition(g.x - v.cx, v.cy - g.y, 0);
@@ -302,36 +317,39 @@ export class Stage {
     this.scene.environmentIntensity = 0.33 * (1 - lit) + 0.012;
 
     // a cut opens everything laid down before it
-    const cuts = shown.map((it, i) => (it.c.neg && it.closed !== false && (it.part ?? 1) > 0.5 ? { i, poly: this.polygon(it) } : null)).filter((q) => q && q.poly.length > 3);
+    const cutSig = cuts.map((q) => q.i + ':' + sigOf(shown[q.i])).join();
 
     // cords and slabs
     let t = 0, b = 0;
     for (const [at, it] of shown.entries()) {
       const over = cuts.filter((q) => q.i > at);
       if (it.c.neg && it.closed !== false) continue;
-      const c = it.c, col = c.neg ? new Color(S.ink) : new Color(it.color || inkOf(c, sheet));
+      const c = it.c, col = lamp(c.neg ? new Color(S.ink) : new Color(it.color || inkOf(c, sheet)), lit);
       const n = this.sample(it);
       if (c.style === 'solid' && it.closed !== false) {
         const m = (this.slabs[b] ||= this.newSlab()); b++;
         m.visible = true; m.geometry.dispose();
-        const ring = Array.from({ length: n }, (_, i) => [this.P[i * 3], this.P[i * 3 + 1]]);
+        const ring = plain(Array.from({ length: n }, (_, i) => [this.P[i * 3], this.P[i * 3 + 1]]));
         let parts = [[ring]];
         try { if (over.length) parts = clip.difference([ring], ...over.map((q) => [q.poly])); } catch { /* keep it whole */ }
         const path = (R) => { const sh = new Shape(); R.forEach((p, i) => sh[i ? 'lineTo' : 'moveTo'](p[0], p[1])); return sh; };
         const shapes = parts.map(([o, ...h]) => { const sh = path(o); sh.holes = h.map(path); return sh; });
         m.geometry = new ExtrudeGeometry(shapes, { depth: Math.max(0.1, (it.th - 4) * up * (it.part ?? 1)), bevelEnabled: true, bevelThickness: 2 * up + 0.01, bevelSize: 2.4, bevelOffset: -2.4, bevelSegments: 3, curveSegments: 1 });
         m.position.z = (it.z + 2) * up;
-        m.material.color.copy(col); m.material.uPulse.value = 0; m.material.uGain.value = isBlack(col) ? 0 : 1;
+        m.material.color.copy(col); m.material.uPulse.value = 0;
         continue;
       }
+      const still = !it.segs.some((q) => q.n?.v), sig = this.sig;
       const k = c.style === 'inline' ? rails(c.w) : { w: c.style === 'solid' ? 6 : c.w, off: [0] };
       const pieces = over.length ? this.outside(n, over, it.closed !== false) : [[this.P, n, it.closed !== false]];
       for (const [Q, qn, shut] of pieces) for (const o of k.off) {
         const tube = (this.tubes[t] ||= this.newTube()); t++;
         tube.mesh.visible = true;
-        tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1);
-        const m = tube.mesh.material;
-        m.color.copy(col); m.uGain.value = isBlack(col) ? 0 : 1; m.uPulse.value = Math.min(1, (it.amp || 0) / 14);
+        // a cord that has not moved since the last frame is left as it is
+        const key = still ? [sigOf(it), sig, cutSig, up, o, it.part ?? 1, qn, v.cx, v.cy].join() : 0;
+        if (!key || tube.key !== key) tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1);
+        tube.key = key; const m = tube.mesh.material;
+        m.color.copy(col); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14));
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;
@@ -343,7 +361,7 @@ export class Stage {
     this.uArea.value.z = area; this.uLit.value = lit;
     this.paintGround(shown, sheet, area, paper, night);
     for (const q of [this.floor, this.shade, this.halo]) q.scale.set(area, area, 1);
-    this.shade.position.z = 0.4; this.halo.position.z = top * up + 2;
+    this.shade.position.z = 0.4; this.halo.position.z = now * up + 2;
     this.shade.material.color.copy(paper).multiplyScalar(0.12); this.shade.material.opacity = 0.34 * (1 - lit) * Math.min(1, up * 1.5);
     let long = 0; for (const it of shown) if (it.c.style !== 'solid') long += (it.T || 0) * it.c.w;
     const dim = Math.min(1, (area * area * 0.075) / Math.max(1, long));
@@ -358,7 +376,7 @@ export class Stage {
 
   /* the stretches of a cord that no cut has removed */
   outside(n, cuts, closed) {
-    const P = this.P, out = [], inside = (x, y) => cuts.some(({ poly }) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if (b > y !== e > y && x < ((d - a) * (y - b)) / (e - b) + a) c = !c; } return c; });
+    const P = this.P, out = [], inside = (x, y) => cuts.some(({ poly }) => within(poly, x, y));
     const cut = Array.from({ length: n }, (_, i) => inside(P[i * 3], P[i * 3 + 1])), s0 = cut.indexOf(true);
     if (s0 < 0) return [[P, n, closed]];
     let run = [];
@@ -368,13 +386,13 @@ export class Stage {
 
   newTube() { const t = new Tube(this.cordMat()); this.root.add(t.mesh); return t; }
   newSlab() {
-    const m = new MeshPhysicalMaterial({ roughness: 0.5, specularIntensity: 0.35 }); m.uPulse = { value: 0 }; m.uGain = { value: 1 };
+    const m = new MeshPhysicalMaterial({ roughness: 0.5, specularIntensity: 0.35 }); m.uPulse = { value: 0 };
     m.onBeforeCompile = (s) => {
-      s.uniforms.uLit = this.uLit; s.uniforms.uGain = m.uGain;
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uGain;')
+      s.uniforms.uLit = this.uLit;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float rim = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
-          totalEmissiveRadiance += mix(vec3(.8) * smoothstep(.2, .6, rim), mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)), uGain) * uLit;
+          totalEmissiveRadiance += mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)) * uLit;
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
     const q = new Mesh(new BufferGeometry(), m); q.castShadow = q.receiveShadow = true; this.root.add(q); return q;
@@ -412,6 +430,31 @@ export class Stage {
     this.mapTex.needsUpdate = true; this.glowTex.needsUpdate = true;
   }
 
+  /* The view in which the standing board, seen from this tilt, fills a rectangle. */
+  fit(tilt, start, [ax, ay, aw, ah], [x0, y0, x1, y1], most) {
+    const was = [this.tilt, this.rise, { ...this.view }], q = { ...start }, top = Math.max(20, this.max || 40);
+    this.tilt = tilt; this.rise = 1;
+    for (let i = 0; i < 5; i++) {
+      Object.assign(this.view, q); this.aim();
+      let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+      for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [0, top]) { const [u, v] = this.project(x, y, z); a = Math.min(a, u); c = Math.max(c, u); b = Math.min(b, v); d = Math.max(d, v); }
+      q.ox += ax + aw / 2 - (a + c) / 2; q.oy += ay + ah / 2 - (b + d) / 2; q.k *= Math.min(aw / (c - a), ah / (d - b), most / q.k);
+    }
+    [this.tilt, this.rise] = was; Object.assign(this.view, was[2]);
+    return q;
+  }
+
+  /* The middle of a cord on screen, with the parts that stand behind a peg marked. */
+  line(c, pegs) {
+    const m = this.mem.get(c); if (!m || !m.Z) return null;
+    const eye = this.root.worldToLocal(this.cam.position.clone()), v = this.view, h = Math.max(26, (this.tall ?? this.max) + 4), lift = c.w * 0.36;
+    return Array.from({ length: m.n }, (_, i) => {
+      const x = m.X[i], y = m.Y[i], z = m.Z[i] + lift, dx = eye.x + v.cx - x, dy = v.cy - eye.y - y, dz = eye.z - z, L = dx * dx + dy * dy;
+      const hid = pegs.some((g) => { if (g.off) return false; const gx = g.x - x, gy = g.y - y, t = (gx * dx + gy * dy) / L; if (t < 0 || z + t * dz > h) return false; const r = g.r * 0.6; return (gx - t * dx) ** 2 + (gy - t * dy) ** 2 < r * r; });
+      return [...this.project(x, y, z), hid];
+    });
+  }
+
   /* where a point of the board lands on screen */
   project(x, y, z = 0) {
     const q = new Vector3(x - this.view.cx, this.view.cy - y, z * this.rise).applyMatrix4(this.root.matrixWorld).project(this.cam);
@@ -423,20 +466,33 @@ export class Stage {
   render() { this.r.render(this.scene, this.cam); }
 }
 
-/* Black gives no light: in the dark it only catches an edge. */
+/* Ink that is black by day burns white at night. */
 const isBlack = (c) => 0.21 * c.r + 0.72 * c.g + 0.07 * c.b < 0.02;
-function lamp(c, lit) { return isBlack(c) ? c.clone().lerp(new Color('#1c1c1e'), lit) : c; }
+function lamp(c, lit) { return isBlack(c) ? c.clone().lerp(new Color('#DDE8FF'), lit) : c; }
+
+const within = (poly, x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if (b > y !== e > y && x < ((d - a) * (y - b)) / (e - b) + a) c = !c; } return c; };
+/* corners only: points along a straight edge make slivers, and slivers let light through */
+const plain = (R) => R.filter((p, i) => { const a = R[(i - 1 + R.length) % R.length], b = R[(i + 1) % R.length]; return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > 0.02; });
+/* a number that changes when the cord does */
+function sigOf(it) {
+  let h = 7; const mix = (v) => { h = (Math.imul(h, 31) + Math.round((v || 0) * 50)) | 0; };
+  for (const s of it.segs) if (s.t === 'A') { mix(s.x); mix(s.y); mix(s.r); mix(s.a0); mix(s.da); } else if (s.t === 'P') { for (let i = 0; i < s.pts.length; i += 7) { mix(s.pts[i][0]); mix(s.pts[i][1]); } } else { mix(s.x0); mix(s.y0); mix(s.x1); mix(s.y1); }
+  return h + it.c.style[0] + it.c.style.length + it.c.w + (it.c.neg ? 'n' : '') + (it.closed === false ? 'o' : '');
+}
 
 /* Every point of a cord, in order. Spans swing when they have been plucked. */
 function walk(it, put, live) {
+  // a very long cord is walked in longer steps, never cut short
+  let count = 0; for (const s of it.segs) count += s.t === 'A' ? Math.max(2, Math.abs(s.da) / 0.13 + 1) : s.t === 'P' ? s.pts.length : Math.max(2, Math.min(64, s.L / 7 + 1));
+  const f = Math.max(1, count / (MAXPTS - 60));
   for (const s of it.segs) {
     if (s.t === 'A') {
-      const m = Math.max(2, Math.ceil(Math.abs(s.da) / 0.13));
+      const m = Math.max(2, Math.ceil(Math.abs(s.da) / 0.13 / f));
       for (let i = 0; i < m; i++) { const a = s.a0 + (s.da * i) / m; put(s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a)); }
     } else if (s.t === 'P') {
       for (const q of s.pts) put(q[0], q[1]);
     } else {
-      const m = Math.max(2, Math.min(64, Math.ceil(s.L / 7))), nx = -Math.sin(s.th), ny = Math.cos(s.th);
+      const m = Math.max(2, Math.min(64, Math.ceil(s.L / 7 / f))), nx = -Math.sin(s.th), ny = Math.cos(s.th);
       for (let i = 0; i < m; i++) { const t = i / m, h = live ? swing(s.n.v, t) : 0; put(s.x0 + (s.x1 - s.x0) * t + nx * h, s.y0 + (s.y1 - s.y0) * t + ny * h); }
       if (it.closed === false && it.segs[it.segs.length - 1] === s) put(s.x1, s.y1);
     }

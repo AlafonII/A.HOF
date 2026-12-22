@@ -11,11 +11,7 @@ async function give(blob, ext) {
 }
 const down = (blob, ext) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `a.hof-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
 
-function box(b) {
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (const g of b.pegs) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y); x1 = Math.max(x1, g.x); y1 = Math.max(y1, g.y); }
-  const m = 110; return [x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m];
-}
+function box(e, m = 48) { const [x0, y0, x1, y1] = e; return [x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m]; }
 function shaped([x, y, w, h], ratio) {
   if (!ratio) return [x, y, w, h];
   const W = Math.max(w, h * ratio), H = W / ratio; return [x - (W - w) / 2, y - (H - h) / 2, W, H];
@@ -31,7 +27,10 @@ function shot(cv, s, area, o) {
     return;
   }
   stage.r.setPixelRatio(1); stage.r.setSize(cv.width, cv.height, false);
-  Object.assign(stage.view, v, { k: v.k * 0.94 }); stage.tilt = o.tilt || [0.5 + look.lean, 0.2 + look.spin]; stage.rise = 1; stage.lit = S.mat === 'light' ? 1 : 0;
+  stage.tilt = o.tilt || [0.5 + look.lean, 0.2 + look.spin]; stage.rise = 1;
+  // one camera for the whole loop, wide enough for every board in it
+  if (!o.cam || o.cam.w !== cv.width) { Object.assign(stage.view, v); stage.stack(s.items, s.pegs); const p = cv.width * 0.05, q = cv.height * 0.05; o.cam = { ...v, ...stage.fit(stage.tilt, v, [p, q, cv.width - 2 * p, cv.height - 2 * q], o.outer, 99) }; }
+  Object.assign(stage.view, o.cam); stage.lit = S.mat === 'light' ? 1 : 0;
   stage.aim(); stage.set({ items: s.items, pegs: s.pegs, sheet }); stage.render();
   c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(stage.r.domElement, 0, 0);
 }
@@ -43,7 +42,7 @@ function loop(S) {
   const L = S.doc.boards, n = L.length;
   if (n < 2) {
     const c = L[0].cords.length, into = 1 + c * 0.2, rest = 1.6, T = into + rest + 0.8;
-    return { T, at(t) { const items = itemsOf(L[0]); items.forEach((it, i) => { const a = Math.max(0, Math.min(1, (t - i * 0.2) / 1)), b = Math.max(0, Math.min(1, (t - into - rest) / 0.7)); const p = cubic(a) * (1 - cubic(b)); if (p < 1) it.part = Math.max(0.001, p); }); return { items: items.filter((i) => i.part === undefined || i.part > 0.004), pegs: L[0].pegs }; } };
+    return { T, at(s) { const t = (s + into) % T, items = itemsOf(L[0]); items.forEach((it, i) => { const a = Math.max(0, Math.min(1, (t - i * 0.2) / 1)), b = Math.max(0, Math.min(1, (t - into - rest) / 0.7)); const p = cubic(a) * (1 - cubic(b)); if (p < 1) it.part = Math.max(0.001, p); }); return { items: items.filter((i) => i.part === undefined || i.part > 0.004), pegs: L[0].pegs }; } };
   }
   const still = 0.52, go = 0.78, ms = L.map((b, i) => morph(b, L[(i + 1) % n], S.doc.sheet));
   return { T: n * (still + go), at(t) { const i = Math.floor(t / (still + go)) % n, u = Math.max(0, (t % (still + go)) - still) / go; if (!u) return { items: itemsOf(L[i]), pegs: L[i].pegs }; return ms[i](u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2); } };
@@ -52,7 +51,8 @@ function loop(S) {
 export async function save(kind, o) {
   const { S, hint } = o;
   if (kind === 'file') return give(new Blob([JSON.stringify({ ahof: JSON.parse(encode(S.doc)), mat: S.mat })], { type: 'application/json' }), 'json');
-  const b = S.doc.boards[S.at], area = shaped(box(b), S.shape);
+  const b = S.doc.boards[S.at], all = kind === 'gif' || kind === 'video' ? S.doc.boards : [b], E = all.map((q) => o.extent(q));
+  o.outer = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))); const area = shaped(box(o.outer), S.shape);
   if (kind === 'svg') { const said = await give(new Blob([toSVG(b, S.doc.sheet, area)], { type: 'image/svg+xml' }), 'svg'); return said && S.mat !== 'print' ? 'saved, as flat print' : said; }
   // a stage of its own, so the one on screen is left alone
   if (S.mat !== 'print') { await o.need3d(); o.stage = new window.AhofStage(document.createElement('canvas')); }
@@ -74,7 +74,7 @@ async function render(kind, o, b, area) {
       shot(cv, L.at(i / fps), area, o); const d = c.getImageData(0, 0, cv.width, cv.height).data;
       if (!pal || i % 8 === 0) pal = quantize(d, 256);
       g.writeFrame(applyPalette(d, pal), cv.width, cv.height, { palette: pal, delay: 1000 / fps });
-      hint(`${Math.round((i / n) * 100)}%`); await breathe();
+      hint(`${Math.round((i / n) * 100)}%`); await breathe(); if (o.job.stop) return 'stopped';
     }
     g.finish(); return give(new Blob([g.bytes()], { type: 'image/gif' }), 'gif');
   }
@@ -83,7 +83,7 @@ async function render(kind, o, b, area) {
   const rec = new MediaRecorder(cv.captureStream(60), { mimeType: type, videoBitsPerSecond: 12e6 }), bits = []; rec.ondataavailable = (e) => bits.push(e.data);
   const end = new Promise((ok) => (rec.onstop = ok)); rec.start();
   const t0 = performance.now(), T = L.T * 2;
-  await new Promise((ok) => { const f = () => { const t = (performance.now() - t0) / 1000; if (t >= T) return ok(); shot(cv, L.at(t % L.T), area, o); hint(`${Math.round((t / T) * 100)}%`); requestAnimationFrame(f); }; f(); });
-  rec.stop(); await end;
+  await new Promise((ok) => { const f = () => { const t = (performance.now() - t0) / 1000; if (t >= T || o.job.stop) return ok(); shot(cv, L.at(t % L.T), area, o); hint(`${Math.round((t / T) * 100)}%`); requestAnimationFrame(f); }; f(); });
+  rec.stop(); await end; if (o.job.stop) return 'stopped';
   return give(new Blob(bits, { type }), type.includes('mp4') ? 'mp4' : 'webm');
 }

@@ -74,7 +74,10 @@ export function paintCord(ctx, c, segs, color, closed = true, part = 1) {
 
 const ECHO = { x: -11, y: 13, fade: 0.52 };
 
-/* The art alone, on a clear ground, so that a negative cuts a real hole. */
+/* Pale ink has to cover, or it would vanish into the paper. */
+export const blendOf = (color, S) => (S.blend === 'multiply' && [1, 3, 5].every((i) => parseInt(color.slice(i, i + 2), 16) > 215) ? 'source-over' : S.blend);
+
+/* The art. A cut opens onto the paper and the pegs under it, not through them. */
 export function paintArt(ctx, items, sheet, opt = {}) {
   const S = SHEETS[sheet];
   for (const it of items) {
@@ -82,11 +85,13 @@ export function paintArt(ctx, items, sheet, opt = {}) {
     if (c.hide || !segs.length) continue;
     const color = it.color || inkOf(c, sheet);
     if (c.neg) {
-      ctx.globalCompositeOperation = 'destination-out';
-      paintCord(ctx, c, segs, '#000', it.closed !== false, it.part);
-      continue;
+      if (it.closed === false) continue;
+      ctx.save(); ctx.globalCompositeOperation = 'source-over';
+      ctx.beginPath(); tracePath(ctx, segs, true); ctx.fillStyle = S.paper; ctx.globalAlpha = it.part ?? 1; ctx.fill();
+      if (opt.pegs && (it.part ?? 1) > 0.5) { ctx.clip(); opt.pegs(); }
+      ctx.restore(); continue;
     }
-    ctx.globalCompositeOperation = S.blend;
+    ctx.globalCompositeOperation = blendOf(color, S);
     if (!opt.noEcho) for (let k = c.echo; k > 0; k--) {
       ctx.save();
       ctx.translate(ECHO.x * k, ECHO.y * k);
