@@ -4,7 +4,8 @@ import { paintArt, paintPegs, itemsOf } from './print.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
 import { write, lines, clean } from './letters.js';
 import * as sound from './sound.js';
-import { save } from './export.js';
+import { save, give } from './export.js';
+import { Wall } from './wall.js';
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
 let sc = $('#stage');
@@ -72,6 +73,7 @@ function frameView() {
   const w = innerWidth, h = Math.round(innerHeight * (sheet ? 0.46 : 1));
   pc.style.height = sc.style.height = oc.style.height = h + 'px';
   dpr = Math.min(2, devicePixelRatio || 1);
+  if (S.wall) { const b = $('#bar').getBoundingClientRect(), wide = innerWidth > innerHeight, W = wide ? innerWidth - b.width : innerWidth, H = wide ? innerHeight : Math.round(innerHeight - b.height); sc.style.width = W + 'px'; sc.style.height = H + 'px'; stage.resize(W, H, dpr); const [x0, y0, x1, y1] = extent(); Object.assign(view, { w: W, h: H, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 }); view.base = null; return; }
   if (pc.width !== Math.round(w * dpr) || pc.height !== Math.round(h * dpr)) { oc.width = pc.width = Math.round(w * dpr); oc.height = pc.height = Math.round(h * dpr); if (stage) stage.resize(w, h, dpr); }
   const pad = margins(w, h, sheet);
   const was = S.soft && view.base ? { ...view } : null; S.soft = false;
@@ -500,6 +502,59 @@ function relay() {
   S.lines = L; S.doc = wordDoc(S.word, S.doc.sheet); S.code = now = encode(S.doc); S.soft = fit = true; keep(); touch();
 }
 
+/* ---- on a wall: the drawing hangs in the room you are in ---- */
+function drawWall() {
+  const w = S.wall; if (!w.at) w.hang(view.w, view.h);
+  const s = scene(); stage.wall = w; Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy }); stage.rise = Math.max(0.04, look.rise);
+  if (geo) stage.stack(s.items.filter((i) => !i.c.hide && i.segs.length), s.pegs);
+  if (geo || stage.lit !== look.lit || stage.risen !== look.rise) { stage.lit = look.lit; stage.risen = look.rise; stage.set({ items: s.items, pegs: s.pegs, sheet: S.doc.sheet }); }
+  stage.aim(); stage.render();
+}
+function poster() {
+  const [x0, y0, x1, y1] = extent(), m = 44, w = x1 - x0 + 2 * m, h = y1 - y0 + 2 * m, k = 2000 / Math.max(w, h), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; const x = c.getContext('2d');
+  x.fillStyle = SHEETS[S.doc.sheet].paper; x.fillRect(0, 0, c.width, c.height); paintBoard(x, { items: itemsOf(B()), pegs: B().pegs }, { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: c.width / 2, oy: c.height / 2 }, 1, S.doc.sheet, 0); stage.paper(c, w, h);
+}
+const aim = (t, ms) => { const a = $('#aim'); clearTimeout(aim.t); a.textContent = t; a.classList.toggle('on', !!t); if (ms) aim.t = setTimeout(() => a.classList.remove('on'), ms); };
+async function hangUp() {
+  if (S.wall) return; hands(); settle(); stop(); pick(null); closePops(); hint('');
+  const w = new Wall({ size: () => { const [a, b, c, d] = extent(), m = S.mat === 'print' ? 130 : 0; return [c - a + m, d - b + m]; } }), cam = w.open(); // asked for right away: a phone only listens to a tap
+  try { await need3d(); } catch { w.close(); return hint('no 3d on this device', 4000); }
+  app.classList.add('walled'); S.hanging = w; aim('');
+  try { await cam; } catch { if (S.hanging === w) aim('no camera here. pick a photo of a wall'); return; }
+  if (S.hanging === w) begin(w);
+}
+function begin(w) {
+  S.wall = w; look.zoom = 1; stage.hang(w); poster(); fit = true; touch(); aim(w.photo ? 'drag, pinch, twist' : 'tap where you want it', 3600);
+  if (S.mat === 'print') { look.rise = go.rise.b = 0; } else if (!calm.matches) { go.rise = { a: 0, b: 1, t0: performance.now() + 250, d: 1250 }; look.rise = 0; if (S.mat === 'light') { look.lit = 0; aimAt('lit', 1, 420); go.lit.t0 += 1300; } }
+}
+function takeDown() {
+  const w = S.wall || S.hanging; if (!w) return; w.close(); S.wall = S.hanging = null; app.classList.remove('walled'); sc.style.width = '';
+  stage.hang(null); look.rise = go.rise.b = S.mat === 'print' ? 0 : 1; look.lit = go.lit.b = S.mat === 'light' ? 1 : 0; pc.width = 1; fit = true; touch(); ui();
+}
+/* the shutter: hold the picture still, let it develop, hand it over */
+async function snap() {
+  const w = S.wall; if (!w || w.still) return; w.still = true; $('#wall').classList.add('snap');
+  await new Promise((ok) => setTimeout(ok, 60)); const t0 = performance.now(); draw(t0, 0); stage.lens.n = 0;
+  for (let i = 0; i < 64 && (i < 16 || performance.now() - t0 < 2500); i++) { stage.develop(64); if (i % 4 === 3) await new Promise((ok) => requestAnimationFrame(ok)); }
+  stage.lens.show(look.lit); const blob = await new Promise((ok) => sc.toBlob(ok, 'image/jpeg', 0.94));
+  $('#wall').classList.remove('snap'); const said = await give(blob, 'jpg'); if (said) aim('saved', 2000); w.still = false; dirty = geo = true;
+}
+function wallHands() {
+  const el = $('#wall'), at = new Map(); let gap = 0, slant = 0, far = false;
+  el.onpointerdown = (e) => { if (!S.wall) return; el.setPointerCapture(e.pointerId); at.set(e.pointerId, [e.clientX, e.clientY]); far = at.size > 1; gap = 0; el.x0 = [e.clientX, e.clientY]; };
+  el.onpointermove = (e) => {
+    const was = at.get(e.pointerId), w = S.wall; if (!was || !w) return; const p = [e.clientX, e.clientY];
+    if (at.size === 1) { if (!far && Math.hypot(p[0] - el.x0[0], p[1] - el.x0[1]) < 8) return; far = true; w.drag(...was, ...p, view.w, view.h); }
+    at.set(e.pointerId, p);
+    if (at.size === 2) { const [a, b] = [...at.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (gap) { w.scale(d / gap); w.twist(-Math.atan2(Math.sin(t - slant), Math.cos(t - slant)) * 1.4); } gap = d; slant = t; }
+  };
+  el.onpointerup = el.onpointercancel = (e) => { if (at.delete(e.pointerId) && !far && e.type === 'pointerup' && S.wall) { S.wall.hang(view.w, view.h, e.clientX, e.clientY); aim(''); sound.pluck(90, 0.5, 0, 'cord'); navigator.vibrate?.(12); if (S.mat !== 'print' && !calm.matches) { go.rise = { a: 0.35, b: 1, t0: performance.now(), d: 700 }; look.rise = 0.35; } } gap = 0; };
+  el.onwheel = (e) => { e.preventDefault(); S.wall?.scale(Math.exp(-e.deltaY * 0.0016)); };
+  $('#wallfile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; const w = S.wall || S.hanging; if (!f || !w) return; try { await w.pick(f); begin(w); } catch { aim('that photo won\u2019t open', 3000); } };
+  $('#hang').onclick = hangUp; $('#down').onclick = takeDown; $('#shutter').onclick = snap; $('#photo').onclick = () => $('#wallfile').click();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.wall && !S.wall.photo) S.wall.src.play?.().catch(() => {}); });
+}
+
 /* ---- boards ---- */
 function play() {
   if (S.doc.boards.length < 2) return;
@@ -515,6 +570,19 @@ function playing(t) {
   const u = Math.max(0, Math.min(1, (e - still) / go)); marks(u > 0 ? (p.i + 1) % n : p.i);
   return u === 0 ? null : p.m(u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2);
 }
+
+/* ---- held in the hand: the board leans with the phone. Where you hold it becomes the new middle. ---- */
+let rest = null;
+function felt(e) {
+  if (e.gamma === null || S.wall || hold) return;
+  const turn = screen.orientation?.angle ?? window.orientation ?? 0, side = turn === 90 ? [e.beta, -e.gamma] : turn === 270 || turn === -90 ? [-e.beta, e.gamma] : [e.gamma, e.beta], t = performance.now();
+  if (!rest) { rest = [...side, t]; return; }
+  const f = 1 - Math.exp(-(t - rest[2]) / 2600), lim = (v) => Math.max(-1, Math.min(1, v / 16)); rest[2] = t;
+  const d = [0, 1].map((i) => { const v = side[i] - rest[i]; if (Math.abs(v) > 60) rest[i] = side[i]; else rest[i] += v * f; return lim(side[i] - rest[i]); });
+  if (!S.tilt && Math.abs(d[0]) + Math.abs(d[1]) < 0.12) return; // a phone lying on a table stays out of it
+  S.tilt = true; if (Math.abs(d[0] - look.tx) + Math.abs(d[1] - look.ty) > 0.05) { look.tx = d[0]; look.ty = d[1]; }
+}
+if (matchMedia('(pointer: coarse)').matches) addEventListener('deviceorientation', felt);
 
 /* ---- the frame ---- */
 let last = performance.now(), slow = 0;
@@ -551,6 +619,7 @@ function tick(t) {
     const v = g.a + (g.b - g.a) * ease(u);
     look[k] = u >= 1 ? g.b : v; touch();
   }
+  if (S.wall) { if (S.wall.step(dt) && !S.wall.still) draw(t, dt); geo = false; return; }
   // the board leans with the mouse or the phone. When both are still, the picture develops.
   if (look.rise > 0 && !calm.matches && !hold) {
     const free = matchMedia('(hover: none)').matches && !S.tilt, live = t - lastMove < 3200;
@@ -563,12 +632,13 @@ function tick(t) {
 }
 
 function draw(t, dt) {
+  if (S.wall) return drawWall(t);
   const s = scene(t), flat = 1 - Math.min(1, Math.max(0, (look.rise - 0.02) / 0.2));
   if (stage && look.rise > 0) {
-    const up = look.rise, w = Math.max(0, (up - 0.15) / 0.85), tall = small() && view.h > view.w, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
+    const up = look.rise, w = Math.max(0, (up - 0.15) / 0.85), tall = small() && view.h > view.w, held = S.tilt ? 1 : 0, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
     if (geo) stage.stack(s.items.filter((i) => !i.c.hide && i.segs.length), s.pegs);
     const q = glide([base[0] + look.lean, base[1] + look.spin], dt), z = look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2, mix = (a, b) => a + (b - a) * w;
-    stage.tilt = [w * (base[0] + look.lean + look.py * -0.07), w * (base[1] + look.spin + look.px * 0.07)];
+    stage.tilt = [w * (base[0] + look.lean + look.py * (held ? 0.12 : -0.07)), w * (base[1] + look.spin + look.px * (held ? 0 : 0.07)), w * held * look.px * 0.34];
     stage.rise = Math.max(0.04, up);
     Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy, k: mix(view.base.k, q.k) * z, ox: mx + (mix(view.base.ox, q.ox) - mx) * z + look.dx, oy: my + (mix(view.base.oy, q.oy) - my) * z + look.dy });
     stage.aim();
@@ -644,6 +714,7 @@ export function need3d() {
   return stageLoading;
 }
 function setMat(m) {
+  if (S.wall) $('#aim').classList.remove('on');
   if (hold && hold.kind !== 'orbit') { S.want = m; return; }
   const was = S.mat; S.mat = m; keep(); ui(); colours();
   if (m === 'print') { aimAt('rise', 0, 900); aimAt('lit', 0, 400); return; }
@@ -656,7 +727,7 @@ function setMat(m) {
     if (m === 'light') go.lit.t0 += was === 'print' && look.rise < 1 && !calm.matches ? 750 : 0;
     if (m === 'light' && was !== 'light') B().cords.forEach((c, i, L) => sound.pluck(80 + i * 60, 0.35, 0, 'light', (260 + go.lit.t0 - performance.now() + i * beat(L.length)) / 1000));
     colours(); touch();
-    if (S.touched && !S.told) { S.told = true; hint('drag the paper to turn it', 3600); }
+    if (S.touched && !S.told && !S.wall) { S.told = true; hint('drag the paper to turn it', 3600); }
   }).catch(() => { clearTimeout(slow); S.mat = 'print'; ui(); colours(); hint(window.AhofStage ? 'no 3d on this device' : 'the 3d didn\u2019t load. try again', 4000); });
 }
 /* how far apart two colours read, 1 to 21 */
@@ -815,14 +886,14 @@ function build() {
     if (k === ' ' && e.target.matches?.('button')) return;
     const f = { d: () => setTool('draw'), m: () => setTool('move'), k: () => setTool('pluck'), 1: () => setMat('print'), 2: () => setMat('cord'), 3: () => setMat('light'), w: reweave,
       '[': () => change({ w: Math.max(4, target().w - 2) }), ']': () => change({ w: Math.min(70, target().w + 2) }), ',': () => turn((S.at - 1 + S.doc.boards.length) % S.doc.boards.length), '.': () => turn((S.at + 1) % S.doc.boards.length),
-      ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, 0: straighten, h: () => { if (embed) return; app.classList.toggle('bare'); fit = true; }, escape: () => { if (S.saving) { S.saving.stop = true; return; } const o = app.classList.contains('popped'); closePops(true); if (o) return; cancel(); S.path = []; if (app.classList.contains('bare') && !embed) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
+      ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, 0: straighten, h: () => { if (embed) return; app.classList.toggle('bare'); fit = true; }, escape: () => { if (S.wall || S.hanging) return takeDown(); if (S.saving) { S.saving.stop = true; return; } const o = app.classList.contains('popped'); closePops(true); if (o) return; cancel(); S.path = []; if (app.classList.contains('bare') && !embed) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
     if (f) { e.preventDefault(); f(); }
   });
   addEventListener('resize', () => { fit = true; dirty = true; if (!app.classList.contains('writing')) relay(); });
   addEventListener('hashchange', () => { if (!openLink() && S.guest && past.length) step(past, future); }); // back brings your own drawing back
   pc.addEventListener('focus', () => { if (pc.matches(':focus-visible') && S.key == null) { S.key = B().pegs.findIndex((g) => !g.off); dirty = true; } });
   pc.addEventListener('blur', () => { dirty = true; });
-  $('#fit').onclick = straighten;
+  $('#fit').onclick = straighten; wallHands();
 }
 
 /* drawing by keyboard: arrows walk the pegs, enter picks them up, enter on the first one closes */

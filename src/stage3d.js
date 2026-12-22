@@ -4,7 +4,7 @@ import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Group, Mesh, InstancedMesh, BufferGeometry, BufferAttribute,
   LatheGeometry, PlaneGeometry, ExtrudeGeometry, SphereGeometry, Shape, Vector2, Vector3, Matrix4, Raycaster, Plane,
   MeshPhysicalMaterial, MeshStandardMaterial, MeshBasicMaterial, ShadowMaterial, DirectionalLight, HemisphereLight,
-  CanvasTexture, DataTexture, DoubleSide, LinearMipmapLinearFilter, LinearFilter, SRGBColorSpace, RepeatWrapping, PCFSoftShadowMap, AdditiveBlending, PMREMGenerator, DynamicDrawUsage,
+  CanvasTexture, DataTexture, ShaderMaterial, VideoTexture, NoColorSpace, Quaternion, DoubleSide, LinearMipmapLinearFilter, LinearFilter, SRGBColorSpace, RepeatWrapping, PCFShadowMap, AdditiveBlending, PMREMGenerator, DynamicDrawUsage,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Lens } from './lens.js';
@@ -126,7 +126,7 @@ class Tube {
 export class Stage {
   constructor(canvas) {
     this.r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.r.shadowMap.enabled = true; this.r.shadowMap.type = PCFSoftShadowMap; this.r.shadowMap.autoUpdate = false;
+    this.r.shadowMap.enabled = true; this.r.shadowMap.type = PCFShadowMap; this.r.shadowMap.autoUpdate = false;
     this.lens = new Lens(this.r);
     this.scene = new Scene();
     this.cam = new PerspectiveCamera(FOV, 1, 10, 20000);
@@ -195,16 +195,55 @@ export class Stage {
 
   resize(w, h, dpr) { this.r.setPixelRatio(dpr); this.r.setSize(w, h, false); this.lens.size(Math.round(w * dpr), Math.round(h * dpr)); this.view.w = w; this.view.h = h; }
 
+  /* A wall behind it: the camera picture, or a photo. The board stands on that. */
+  hang(wall) {
+    this.wall = wall; this.sig = ''; this.risen = -1; this.lens.n = 0;
+    if (!wall) { for (const m of [this.back, this.near, this.sheet]) if (m) { m.visible = false; } this.feed?.dispose(); this.feed = null; this.floor.visible = true; this.root.position.set(0, 0, 0); this.cam.quaternion.set(0, 0, 0, 1); this.hemi.color.set('#fff'); this.key.color.set('#fff'); if (this.pegs) this.pegs.visible = this.under.visible = true; return; }
+    if (!this.back) {
+      const u = (this.wallU = { t: { value: null }, map: { value: this.mapTex }, part: { value: new Vector2(1, 1) }, px: { value: new Vector2(1, 1) }, lit: this.uLit, avg: { value: 0.3 }, dim: { value: 0.13 } });
+      const look = `uniform sampler2D t, map; uniform vec2 part, px; uniform float lit, avg, dim;
+        vec3 wall(vec3 ground) {
+          vec3 c = texture2D(t, (gl_FragCoord.xy / px - .5) * part + .5).rgb; c = mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c));
+          vec3 paint = mix(vec3(dot(c, vec3(.3333))), c, .6) / max(.1, avg) * .5; // the wall's own colour, without the light that was on it
+          return c * mix(ground, vec3(dim), lit) + min(paint, vec3(1.)) * ground * lit * 3.2; }`;
+      this.back = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ uniforms: u, depthTest: false, depthWrite: false, vertexShader: 'void main() { gl_Position = vec4(position.xy, 1., 1.); }', fragmentShader: look + 'void main() { gl_FragColor = vec4(wall(vec3(1. - lit)), 1.); }' }));
+      this.near = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, vertexShader: 'varying vec2 q; void main() { q = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+        fragmentShader: look + 'varying vec2 q; void main() { vec2 e = smoothstep(vec2(0.), vec2(.16), q) * smoothstep(vec2(0.), vec2(.16), 1. - q); gl_FragColor = vec4(wall(mix(vec3(1. - lit), texture2D(map, q).rgb, e.x * e.y)), 1.); }' }));
+      this.sheet = new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ roughness: 0.95, transparent: true, color: '#d4d4d4' })); this.sheet.castShadow = true;
+      this.back.frustumCulled = false; this.back.renderOrder = -9; this.near.renderOrder = -2; this.scene.add(this.back); this.root.add(this.near, this.sheet);
+    }
+    this.feed = wall.photo ? new CanvasTexture(wall.src) : new VideoTexture(wall.src); this.feed.colorSpace = NoColorSpace; this.feed.generateMipmaps = false; this.feed.minFilter = LinearFilter; this.feed.needsUpdate = true; this.wallU.t.value = this.feed;
+    this.back.visible = this.near.visible = true; this.floor.visible = false;
+  }
+  /* the print, as a sheet of paper on that wall */
+  paper(cv, w, h) { const m = this.sheet.material; m.map?.dispose(); m.map = new CanvasTexture(cv); m.map.colorSpace = SRGBColorSpace; m.map.anisotropy = 8; m.needsUpdate = true; this.sheet.scale.set(w, h, 1); }
+
   /* camera: matches the flat print pixel for pixel when tilt and rise are 0 */
   aim() {
-    const v = this.view, D = v.h / v.k / 2 / Math.tan((FOV * Math.PI) / 360);
+    if (this.wall) return this.stand();
+    const v = this.view, D = v.h / v.k / 2 / Math.tan((FOV * Math.PI) / 360); this.cam.fov = FOV; this.D = 0;
     this.cam.aspect = v.w / v.h; this.cam.near = D * 0.2; this.cam.far = D * 6;
     this.cam.position.set(0, 0, D * (1 + 0.1 * Math.min(1, Math.abs(this.tilt[0]) * 2)));
     this.cam.setViewOffset(v.w, v.h, v.w / 2 - v.ox, v.h / 2 - v.oy, v.w, v.h);
     this.cam.updateProjectionMatrix();
-    this.root.rotation.set(-this.tilt[0], 0, 0); // lean the top away
+    this.root.rotation.set(-this.tilt[0], this.tilt[2] || 0, 0); // lean the top away, turn with the hand
     this.root.rotateZ(this.tilt[1]);
+    const at = this.tilt.join(); if (at !== this.stood) { this.stood = at; this.r.shadowMap.needsUpdate = this.lit < 0.99; } // the light turns with the board
     this.root.updateMatrixWorld(true); this.cam.updateMatrixWorld(true);
+  }
+
+  /* the camera is where the phone is, and the board where it was hung */
+  stand() {
+    const W = this.wall, v = this.view, A = W.at, { fov, part } = W.lens(v.w, v.h), D = (this.D = Math.hypot(...A.p));
+    this.cam.clearViewOffset(); this.cam.fov = fov; this.cam.aspect = v.w / v.h; this.cam.near = D * 0.08; this.cam.far = D * 8; this.cam.position.set(0, 0, 0); this.cam.quaternion.set(...W.q); this.cam.updateProjectionMatrix();
+    this.root.position.set(...A.p); this.root.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(new Vector3(...A.right), new Vector3(...A.up), new Vector3(...A.n)));
+    const at = [A.p, A.n].join(); if (at !== this.stood) { this.stood = at; this.r.shadowMap.needsUpdate = this.lit < 0.99; }
+    this.root.updateMatrixWorld(true); this.cam.updateMatrixWorld(true);
+    this.wallU.part.value.set(...part); this.wallU.px.value.set(this.lens.w, this.lens.h); this.wallU.avg.value = (W.room[0] + W.room[1] + W.room[2]) / 3;
+    // the same light as the room: as strong, and a little of its colour
+    const c = W.room, l = Math.max(0.001, (c[0] + c[1] + c[2]) / 3), day = 1 - this.lit; this.k = Math.max(0.45, Math.min(1.25, 0.5 + l * 1.5));
+    this.key.color.setRGB(c[0] / l, c[1] / l, c[2] / l).lerp(WHITE, 0.6); this.hemi.color.copy(this.key.color);
+    this.key.intensity = 1.65 * day * this.k; this.hemi.intensity = 0.4 * day * this.k + 0.008; this.scene.environmentIntensity = 0.33 * day * this.k + 0.012;
   }
 
   pick(px, py, z = 0) {
@@ -305,9 +344,9 @@ export class Stage {
     const shown = items.filter((i) => !i.c.hide && i.segs.length);
     const top = this.stack(shown, pegs), now = this.tall ?? top;
     this.top = top;
-    const paper = new Color(S.paper), night = paper.clone().lerp(new Color('#050607'), 0.998);
+    const paper = new Color(this.wall ? '#fff' : S.paper), night = this.wall ? new Color('#000') : paper.clone().lerp(new Color('#050607'), 0.998);
     const ground = paper.clone().lerp(night, lit);
-    this.scene.background = ground;
+    this.scene.background = this.wall ? null : ground;
 
     // pegs
     const lines = shown.some((i) => i.c.style !== 'solid') || !shown.length;
@@ -379,7 +418,7 @@ export class Stage {
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = this.tubes[t].twin.visible = false;
-    this.mirror.visible = lit > 0.02; this.floor.material.opacity = 1 - 0.15 * lit;
+    this.mirror.visible = lit > 0.02 && !this.wall; this.floor.material.opacity = 1 - 0.15 * lit;
     for (; b < this.slabs.length; b++) this.slabs[b].visible = false;
 
     // the ground: paper, with what the cords do to it (shade and tint, or glow)
@@ -397,6 +436,13 @@ export class Stage {
     const R = area * 0.5; this.key.position.set(-R * 0.62, R * 0.9, R * 1.5);
     const sc = this.key.shadow.camera; sc.left = sc.bottom = -R * 0.86; sc.right = sc.top = R * 0.86; sc.near = 10; sc.far = R * 4; sc.updateProjectionMatrix();
     this.r.shadowMap.needsUpdate = lit < 0.99;
+    if (this.wall) {
+      this.near.scale.set(area, area, 1); this.near.position.z = 0.1;
+      this.shade.material.opacity *= 1.9; this.shade.material.color.setRGB(0.02, 0.02, 0.025);
+      const flat = 1 - Math.min(1, Math.max(0, (this.rise - 0.05) / 0.2)); this.sheet.visible = flat > 0; this.sheet.material.opacity = flat; this.sheet.castShadow = flat > 0.5; this.sheet.position.z = 1.6;
+      this.pegs.visible = this.rise > 0.041; if (flat > 0.99) { for (const q of this.tubes) q.mesh.visible = false; for (const q of this.slabs) q.visible = false; }
+      if (flat > 0) { this.near.visible = flat < 1; }  else this.near.visible = true;
+    }
   }
 
   polygon(it) { const n = this.sample(it); return Array.from({ length: n }, (_, i) => [this.P[i * 3], this.P[i * 3 + 1]]); }
@@ -505,16 +551,17 @@ export class Stage {
     const k = this.key, was = [k.position.clone(), k.intensity, this.shade.material.opacity, this.hemi.intensity, k.shadow.radius], lit = this.lit, R = this.uArea.value.z * 0.5;
     const u = halton(n + 1, 2), v = halton(n + 1, 3), w = halton(n + 1, 5), q = halton(n + 1, 7), sky = n % 2 === 1;
     if (lit < 0.99) {
-      if (sky) { const r = Math.sqrt(u) * 0.97, a = v * Math.PI * 2; k.position.set(r * Math.cos(a) * R * 2, r * Math.sin(a) * R * 2, Math.sqrt(1 - r * r) * R * 2 + 1); k.intensity = 0.95 * (1 - lit); this.shade.material.opacity = 0.85 * (1 - lit); }
-      else { const r = Math.sqrt(u) * R * 0.3, a = v * Math.PI * 2; k.position.x += r * Math.cos(a); k.position.y += r * Math.sin(a); k.intensity = 2.75 * (1 - lit); this.shade.material.opacity = 0.68 * (1 - lit); }
+      const K = this.wall ? this.k : 1;
+      if (sky) { const r = Math.sqrt(u) * 0.97, a = v * Math.PI * 2; k.position.set(r * Math.cos(a) * R * 2, r * Math.sin(a) * R * 2, Math.sqrt(1 - r * r) * R * 2 + 1); k.intensity = 0.95 * (1 - lit) * K; this.shade.material.opacity = 0.85 * (1 - lit); }
+      else { const r = Math.sqrt(u) * R * 0.3, a = v * Math.PI * 2; k.position.x += r * Math.cos(a); k.position.y += r * Math.sin(a); k.intensity = 2.75 * (1 - lit) * K; this.shade.material.opacity = 0.68 * (1 - lit); }
       this.hemi.intensity *= 0.55; k.shadow.radius = 1.5; this.r.shadowMap.needsUpdate = true;
     }
-    const V = this.view, D = this.cam.position.z, lens = D * 0.0035, la = w * Math.PI * 2, lr = Math.sqrt(q) * lens, dx = lr * Math.cos(la), dy = lr * Math.sin(la), P = this.cam.projectionMatrix.elements;
+    const D = this.D || this.cam.position.z, lens = D * 0.0035, la = w * Math.PI * 2, lr = Math.sqrt(q) * lens, dx = lr * Math.cos(la), dy = lr * Math.sin(la), P = this.cam.projectionMatrix.elements;
     const pw = this.lens.w, ph = this.lens.h, e8 = P[8], e9 = P[9];
     P[8] += (-P[0] * dx) / D + ((halton(n + 1, 11) - 0.5) * 2) / pw; P[9] += (-P[5] * dy) / D + ((halton(n + 1, 13) - 0.5) * 2) / ph;
-    this.cam.position.x += dx; this.cam.position.y += dy; this.cam.updateMatrixWorld(true); this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
+    const at = this.cam.position.clone(); this.cam.translateX(dx); this.cam.translateY(dy); this.cam.updateMatrixWorld(true); this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
     this.lens.more(this.scene, this.cam, lit);
-    P[8] = e8; P[9] = e9; this.cam.position.x -= dx; this.cam.position.y -= dy; this.cam.updateMatrixWorld(true); this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
+    P[8] = e8; P[9] = e9; this.cam.position.copy(at); this.cam.updateMatrixWorld(true); this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
     k.position.copy(was[0]); k.intensity = was[1]; this.shade.material.opacity = was[2]; this.hemi.intensity = was[3]; k.shadow.radius = was[4]; this.r.shadowMap.needsUpdate = lit < 0.99;
     return true;
   }

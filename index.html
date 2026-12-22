@@ -31,6 +31,7 @@
     </div>
     <div class="acts">
       <button id="sound" aria-pressed="false">sound</button>
+      <button id="hang">on a wall</button>
       <button id="save" aria-expanded="false" aria-controls="savebox">save</button>
       <button id="help" aria-expanded="false" aria-controls="helpbox" aria-label="keys">?</button>
     </div>
@@ -77,6 +78,14 @@
     <button data-mat="print">print</button>
     <button data-mat="cord">cord</button>
     <button data-mat="light">light</button>
+  </div>
+
+  <div id="wall" aria-label="your wall"><p id="aim" aria-live="polite"></p></div>
+  <div id="bar">
+    <button id="down">back</button>
+    <button id="shutter" aria-label="take the picture"><i></i></button>
+    <button id="photo">photo</button>
+    <input type="file" id="wallfile" accept="image/*" hidden>
   </div>
 
   <div class="foot">

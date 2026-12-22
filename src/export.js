@@ -4,7 +4,7 @@ import { itemsOf } from './print.js';
 import { encode, morph, toSVG } from './doc.js';
 
 /* on a phone the picture goes to the share sheet, where it can reach photos or a friend */
-async function give(blob, ext) {
+export async function give(blob, ext) {
   const f = new File([blob], 'a.hof.' + ext, { type: blob.type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return ''; } catch (e) { if (e.name === 'AbortError') return ''; } }
   down(blob, ext); return 'saved';
