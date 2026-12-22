@@ -34,7 +34,7 @@ function read(loops, pegs, c, r) {
 }
 export function sign(c, r, pegs, R, { fill = 0.55, diag = 0.35, thin = 0.7, tries = 44, at = [0, 0] } = {}) {
   let best = [], top = -1e9;
-  for (let i = 0; i < tries; i++) { const L = bandsOf(grow(c, r, R, fill * (0.85 + R() * 0.3), diag, thin).map(([x, y]) => [x + at[0], y + at[1]]), pegs).sort((a, b) => b.length - a.length), s = read(L, pegs, c, r); if (s > top) { top = s; best = L; } }
+  for (let i = 0; i < tries; i++) { const set = grow(c, r, R, fill * (0.85 + R() * 0.3), diag, thin).map(([x, y]) => [x + at[0], y + at[1]]), L = bandsOf(set, pegs).sort((a, b) => b.length - a.length), s = read(L, pegs, c, r); if (s > top) { top = s; best = Object.assign(L, { set }); } }
   return best;
 }
 /* a sign that is the same on both sides (`ways` 1), or top and bottom too (`ways` 2) */
@@ -44,10 +44,12 @@ function twin(c, r, pegs, R, { ways = 1, fill = 0.55, diag = 0.3, thin = 0.75, t
     const half = grow(C, Q, R, fill * (0.85 + R() * 0.3), diag, thin); if (!half.some(([x]) => x === C - 1) || (ways > 1 && !half.some(([, y]) => y === Q - 1))) continue;
     const all = new Map(); for (const [x, y] of half) for (const X of [x, c - 1 - x]) for (const Y of ways > 1 ? [y, r - 1 - y] : [y]) all.set(X + ',' + Y, [X + at[0], Y + at[1]]);
     if (grown) sizes([...all.values()], pegs, c, r, grown);
-    const L = bandsOf([...all.values()], pegs).sort((a, b) => b.length - a.length), s = read(L, pegs, c, r) - (all.size > 0.86 * c * r ? 4 : 0) - (bends ? flat(L[0], pegs, c, r) * bends : 0); if (s > top) { top = s; best = L; keep = [...all.values()]; }
+    const L = bandsOf([...all.values()], pegs).sort((a, b) => b.length - a.length); if (!even(L[0], pegs, at[0] + (c - 1) / 2)) continue; const s = read(L, pegs, c, r) - (all.size > 0.86 * c * r ? 4 : 0) - (bends ? flat(L[0], pegs, c, r) * bends : 0); if (s > top) { top = s; best = L; keep = [...all.values()]; }
   }
-  if (grown && keep.length) sizes(keep, pegs, c, r, grown); return best;
+  if (grown && keep.length) sizes(keep, pegs, c, r, grown); return Object.assign(best, { set: keep });
 }
+/* pegs that only touch by a corner can end up on one side and not on the other */
+const even = (loop, pegs, mid) => { if (!loop) return false; const at = loop.map(({ p }) => [pegs[p].x / PITCH - mid, pegs[p].y]); return at.every(([x, y]) => at.some(([a, b]) => Math.abs(a + x) < 0.1 && b === y)); };
 /* straight runs along the outside, where a bend would be better */
 function flat(loop, pegs, c, r) {
   if (!loop) return 9; let n = 0; const W = (c - 1) * PITCH, H = (r - 1) * PITCH; for (const q of segsOf(loop, pegs)) if (q.t === 'L' && q.L > 0.8 * PITCH && ((Math.abs(q.x0 - q.x1) < 9 && (q.x0 < 0 || q.x0 > W)) || (Math.abs(q.y0 - q.y1) < 9 && (q.y0 < 0 || q.y0 > H)))) n += q.L / PITCH; return n;
@@ -79,7 +81,7 @@ function pulled(P, pegs, R) {
 /* ---- the sheets ---- */
 /* two inks that make a clean third one */
 const PAIRS = [[1, 2], [3, 1], [3, 0], [1, 0], [2, 5], [1, 5]];
-const LIGHT = { cream: 6, white: 6, black: 3, yellow: 3, blue: 0, orange: 0, stone: 1 }, HOT = { cream: 0, white: 0, black: 2, yellow: 1, blue: 2, orange: 1, stone: 0 };
+const LIGHT = { cream: 6, white: 6, black: 3, yellow: 3, blue: 0, orange: 0, pink: 1, green: 0, sky: 0, stone: 1 }, HOT = { cream: 0, white: 0, black: 2, yellow: 1, blue: 2, orange: 1, pink: 0, green: 1, sky: 2, stone: 0 };
 const put = (b, loops, o) => loops.forEach((n) => b.cords.push(cord(n, o)));
 /* a filled sign: the cord round it, and a cut for every hole */
 const solid = (b, L, ink) => L.forEach((n, i) => b.cords.push(cord(n, { style: 'solid', ink, ...(i ? { neg: true } : {}) })));
@@ -94,23 +96,29 @@ const LAYOUTS = {
   mirror(R, sheet, [c, r] = [5, 7], ways = 1) { const b = board(c, r, 46); solid(b, twin(c, r, b.pegs, R, { ways, tries: tries(c, r, 70) }), LIGHT[sheet]); return [c, r, b]; },
   both(R, sheet, z = [5, 5]) { return LAYOUTS.mirror(R, sheet, z, 2); },
   body(R, sheet, [c, r] = [4, 6]) { const b = board(c, r, 46); solid(b, sign(c, r, b.pegs, R, { tries: tries(c, r, 44) }), 0); b.cords.forEach((q) => { if (!q.neg) q.echo = 3; }); return [c, r, b]; },
-  over(R, sheet, [c, r] = [5, 7]) { const b = board(c, r, 40); solid(b, sign(c, r, b.pegs, R, { fill: 0.5, tries: tries(c, r, 44) }), HOT[sheet]); put(b, sign(c, r, b.pegs, R, { fill: 0.45, diag: 0.1, thin: 0.92, tries: tries(c, r, 44) }).slice(0, 1), { style: 'five', ink: LIGHT[sheet], w: 64 }); return [c, r, b]; },
   /* the same on both sides, bends all round, and pegs of different sizes when `grown` */
   bloom(R, sheet, [c, r] = [5, 5], { ways = 2, grown, bends = 1.2, style = 'solid', ink, echo = 0, rows, drawn, fill = 0.55, diag = 0.35, thin = 0.75, w = 64 } = {}) {
     const b = board(c, r, style === 'five' ? 40 : 46); let L; if (rows) { const set = drawnBy(rows); if (grown) sizes(set, b.pegs, c, r, grown); L = bandsOf(set, b.pegs).sort((p, q) => q.length - p.length); } else L = twin(c, r, b.pegs, R, { ways, grown, bends, fill, diag, thin, tries: tries(c, r, 90) });
     const k = ink ?? (drawn ? HOT[sheet] : LIGHT[sheet]); if (style === 'solid') solid(b, L, k); else put(b, L, { style, ink: k, w }); b.cords.forEach((q) => { if (!q.neg) q.echo = echo; }); return [c, r, b, drawn];
   },
-  /* two of them, one filled and one in five lines, on the same pegs */
-  duet(R, sheet, [c, r] = [5, 7], { ways = [1, 1], under = HOT[sheet], line = LIGHT[sheet], echo = 0 } = {}) {
-    const b = board(c, r, 40), T = tries(c, r, 90); solid(b, twin(c, r, b.pegs, R, { ways: ways[0], bends: 1, fill: 0.55, tries: T }), under); b.cords.forEach((q) => { if (!q.neg) q.echo = echo; });
-    put(b, twin(c, r, b.pegs, R, { ways: ways[1], fill: 0.45, diag: 0.1, thin: 0.92, tries: T }).slice(0, 1), { style: 'five', ink: line, w: 64 }); return [c, r, b];
+  /* a few of them on the same pegs, every one in its own ink, and a colour of its own where they
+     cross. `of` takes the shape of an earlier one: moved, turned a quarter or upside down */
+  mix(R, sheet, [c, r] = [5, 5], { parts, grown } = {}) {
+    const b = board(c, r, parts.some((q) => q.style) ? 40 : 46), sets = [];
+    parts.forEach(({ of, by = [0, 0], turn = 0, rows, size = [c, r], ways = 2, fill = 0.5, diag = 0.35, thin = 0.8, bends = 1.2, ...look }, i) => {
+      const [a, h] = size; let set = rows ? drawnBy(rows) : of != null ? sets[of] : (ways ? twin : sign)(a, h, board(a, h, b.r).pegs, R, { ways, fill, diag, thin, bends, tries: tries(a, h, 90) }).set;
+      for (let k = 0; k < turn; k++) set = set.map(([x, y]) => [h - 1 - y, x]); set = set.map(([x, y]) => [x + by[0], y + by[1]]).filter(([x, y]) => x >= 0 && y >= 0 && x < c && y < r); sets.push(set);
+      if (!i && grown) sizes(set, b.pegs, c, r, grown); const L = bandsOf(set, b.pegs).sort((p, q) => q.length - p.length);
+      if (look.style) put(b, L.slice(0, 1), { w: 64, ...look }); else L.forEach((n, j) => b.cords.push(cord(n, { style: 'solid', ...look, ...(j ? { neg: true, echo: 0, cross: undefined, into: undefined } : {}) })));
+    });
+    return [c, r, b];
   },
   /* a page of them */
-  page(R, sheet, [m, n, a = 5, h = 5] = [2, 2], { grown, ways = 2, echo = 0 } = {}) {
+  page(R, sheet, [m, n, a = 5, h = 5] = [2, 2], { grown, ways = 2, echo = 0, inks, into } = {}) {
     const C = m * (a + 1) - 1, D = n * (h + 1) - 1, b = board(C, D, 46), hot = Math.floor(R() * m * n);
     if (grown) b.pegs.forEach((g, p) => { if (p % C % (a + 1) === a || Math.floor(p / C) % (h + 1) === h) g.r = 30; });
-    for (let i = 0; i < m * n; i++) { const x = (i % m) * (a + 1), y = Math.floor(i / m) * (h + 1), own = board(a, h, 46), L = twin(a, h, own.pegs, R, { ways: ways || 1 + Math.floor(R() * 2), grown, bends: 1.2, fill: 0.5, tries: 40 }), home = (p) => (p < 0 ? p : (Math.floor(p / a) + y) * C + (p % a) + x);
-      own.pegs.forEach((g, p) => { b.pegs[home(p)].r = g.r; }); L.forEach((q, j) => b.cords.push(cord(q.map((k) => ({ ...k, p: home(k.p) })), { style: 'solid', ink: i === hot ? HOT[sheet] : LIGHT[sheet], ...(j ? { neg: true } : { echo }) }))); }
+    for (let i = 0; i < m * n; i++) { const x = (i % m) * (a + 1), y = Math.floor(i / m) * (h + 1), own = board(a, h, 46), L = twin(a, h, own.pegs, R, { ways: ways || 1 + Math.floor(R() * 2), grown, bends: 1.2, fill: 0.5, tries: 40 }), home = (p) => (p < 0 ? p : (Math.floor(p / a) + y) * C + (p % a) + x), ink = inks ? inks[i % inks.length] : i === hot ? HOT[sheet] : LIGHT[sheet];
+      own.pegs.forEach((g, p) => { b.pegs[home(p)].r = g.r; }); L.forEach((q, j) => b.cords.push(cord(q.map((k) => ({ ...k, p: home(k.p) })), { style: 'solid', ink, ...(j ? { neg: true } : { echo, ...(into ? { into: into[i % into.length] } : {}) }) }))); }
     return [C, D, b];
   },
 };
@@ -121,26 +129,38 @@ export function poster({ layout, seed, sheet, size, more }) {
 }
 /* Boards to choose from, across by down, and what looks good on each. */
 export const SIZES = [[3, 3], [4, 6], [6, 6], [9, 5], [3, 8], [7, 9]];
+/* what goes together on each paper: two inks, and the third one where they cross */
+const MEET = {
+  cream: [[1, 2, 5], [3, 1, 0], [2, 3, 4], [0, 2, 6], [5, 0, 1], [4, 1, 6]], black: [[0, 5, 3], [2, 5, 3], [3, 2, 0], [5, 6, 3], [6, 0, 2]],
+  blue: [[0, 2, 1], [1, 5, 2], [3, 0, 4], [5, 6, 0], [2, 5, 0]], orange: [[1, 5, 0], [3, 5, 1], [2, 3, 1], [5, 2, 0], [3, 0, 1]], yellow: [[5, 4, 3], [1, 5, 3], [5, 6, 3], [0, 5, 3], [4, 5, 6]],
+  pink: [[0, 1, 6], [5, 0, 3], [2, 1, 0], [1, 3, 2], [4, 2, 0], [6, 5, 0]], green: [[1, 3, 0], [2, 6, 0], [4, 1, 2], [3, 4, 0]], sky: [[2, 0, 4], [0, 3, 1], [5, 3, 2], [1, 2, 3], [0, 5, 6]],
+};
+/* an ink, and the one it fades into */
+const FADES = { cream: [[1, 5], [3, 0], [0, 1]], black: [[6, 0], [3, 0], [3, 5]], blue: [[1, 2], [0, 1], [5, 2], [5, 1]], orange: [[1, 5], [2, 1], [3, 1]], pink: [[2, 0], [5, 3], [0, 6]], green: [[4, 2], [0, 3], [1, 4]], sky: [[1, 0], [3, 0], [5, 2]] };
+const ALL = Object.keys(MEET);
 /* the ways to make one: a layout, the papers it looks good on, what to ask of it */
 const ENDS = { end: 80, bend: 40, least: 14 }, BENDS = { end: 34, bend: 70, least: 14 }, SOFT = { end: 64, bend: 52 };
 const WAYS = {
-  sign: ['sign', ['cream', 'black', 'orange', 'yellow', 'white']], two: ['two', ['cream', 'white']], over: ['over', ['cream', 'black']], track: ['track', ['blue', 'cream', 'black']],
+  sign: ['sign', ['cream', 'black', 'orange', 'yellow', 'white']], two: ['two', ['cream', 'white']], track: ['track', ['blue', 'cream', 'black']],
   mirror: ['mirror', ['black', 'cream', 'blue', 'orange', 'yellow']], both: ['both', ['blue', 'black', 'orange']], table: ['table', ['cream', 'black', 'stone'], {}, [2, 2]],
   fade: ['body', ['blue', 'black', 'orange']], glow: ['bloom', ['blue', 'black', 'orange'], { echo: 3, ways: 1, grown: SOFT }],
   ends: ['bloom', ['blue', 'black', 'orange'], { grown: ENDS, thin: 0.9, fill: 0.45 }], bends: ['bloom', ['blue', 'black', 'orange'], { grown: BENDS }],
-  five: ['bloom', ['blue', 'black', 'orange'], { style: 'five', thin: 0.92, diag: 0.15, fill: 0.5 }], duet: ['duet', ['black', 'blue', 'cream']],
+  five: ['bloom', ['blue', 'black', 'orange'], { style: 'five', thin: 0.92, diag: 0.15, fill: 0.5 }],
   drawn: ['bloom', ['blue', 'black', 'yellow'], { drawn: true, grown: SOFT }], page: ['page', ['blue', 'black', 'orange'], { grown: SOFT }, [1, 2, 7, 4]],
+  cross: ['mix', ALL, (R, s) => { const [a, b, x] = pick(R, MEET[s]), ways = pick(R, [1, 2]); return { parts: [{ ink: a, ways }, { ink: b, cross: x, ways }] }; }],
+  step: ['mix', ALL, (R, s, [c, r]) => { const [a, b, x] = pick(R, MEET[s]), by = c > r ? [2, 0] : [0, 2], size = [c - by[0], r - by[1]]; return { parts: [{ ink: a, size, ways: pick(R, [1, 2]) }, { ink: b, cross: x, of: 0, by }] }; }],
+  into: ['mix', Object.keys(FADES), (R, s) => { const [ink, into] = pick(R, FADES[s]); return { grown: SOFT, parts: [{ ink, into, echo: 4, ways: pick(R, [0, 1]) }] }; }],
 };
-const SUITS = [['both', 'two', 'ends', 'fade', 'track', 'mirror'], ['fade', 'ends', 'duet', 'mirror', 'glow', 'five', 'over', 'drawn', 'sign'], ['ends', 'glow', 'five', 'mirror', 'drawn', 'bends', 'fade'], ['glow', 'five', 'both', 'ends', 'fade', 'duet'], ['mirror', 'fade', 'five', 'ends', 'duet', 'drawn'], ['table', 'bends', 'glow', 'page', 'five', 'ends']];
+const SUITS = [['both', 'two', 'into', 'sign', 'ends', 'cross', 'track'], ['sign', 'into', 'two', 'five', 'mirror', 'cross', 'ends', 'track', 'fade', 'drawn', 'both'], ['cross', 'into', 'ends', 'sign', 'five', 'glow', 'mirror'], ['into', 'five', 'sign', 'both'], ['cross', 'into', 'five', 'sign', 'step', 'mirror'], ['page', 'into', 'table', 'ends', 'five', 'page', 'bends']];
 /* the ones picked by eye for each board come first, then it is by lot */
-export const PICKED = [[2, 1, 3, 6, 4, 9, 13, 12], [0, 11, 3, 2, 7, 13, 8, 15], [8, 3, 11, 0, 13, 9, 12, 7], [0, 3, 11, 7, 2, 6, 10, 5], [1, 15, 10, 8, 0, 7, 3, 11], [5, 11, 8, 7, 6, 10, 9, 14]];
-export function lot(k, n) { const R = rng(n * 7919 + k), [layout, papers, more, size = SIZES[k]] = WAYS[SUITS[k][n % SUITS[k].length]]; return poster({ layout, seed: n * 31 + 7, sheet: pick(R, papers), size, more }); }
+export const PICKED = [[1, 2, 10, 9, 6, 11, 8, 14], [1, 2, 4, 7, 12, 9, 15, 13], [0, 4, 8, 13, 9, 12, 11, 6], [1, 0, 2, 15, 9, 8, 7, 11], [4, 5, 1, 2, 10, 3, 7, 11], [0, 5, 6, 10, 7, 2, 13, 14]];
+export function lot(k, n) { const R = rng(n * 7919 + k), [layout, papers, more, size = SIZES[k]] = WAYS[SUITS[k][n % SUITS[k].length]], sheet = pick(R, papers); return poster({ layout, seed: n * 31 + 7, sheet, size, more: more?.call ? more(R, sheet, size) : more }); }
 export function sized(k, n) { return READY_SIZED[k]?.[n] ? decode(READY_SIZED[k][n]) : hurry(() => lot(k, n + 12)); }
 /* made on the spot, on a phone maybe: fewer tries, so nobody waits */
 let haste = 1; const hurry = (f) => { haste = 0.4; try { return f(); } finally { haste = 1; } };
 /* Every poster has a number and keeps it, so a link can bring it back. These are the ones
    that stayed, in the order shuffle shows them. Their drawings are in scripts/posters.json. */
-export const ORDER = [79, 63, 15, 117, 109, 18, 37, 119, 28, 85, 113, 10, 2, 124, 65, 31, 133, 14, 120, 38, 136, 11, 87, 144, 13, 111, 73, 54, 138, 42, 26, 115, 81, 33, 145, 99, 46, 121, 60, 68, 116, 57, 155, 89, 52, 129, 4, 112, 146, 78, 83, 150, 44, 103, 128, 19, 141, 75, 20, 148, 29, 137, 35, 122, 92, 151, 69, 132, 27, 123, 140, 102, 110, 147, 23, 125, 97, 143, 152, 108, 139, 84, 127, 95, 149, 118, 130, 154, 131, 135, 114, 142, 126, 153, 134];
+export const ORDER = [110, 15, 63, 158, 79, 117, 28, 185, 111, 60, 27, 68, 208, 75, 10, 89, 19, 29, 69, 78, 175, 23, 166, 85, 33, 31, 44, 11, 81, 162, 127, 83, 161, 183, 114, 73, 92, 191, 203, 57, 87, 102, 157, 99, 65, 4, 199, 167, 13, 26, 119, 20];
 export const next = (n) => { const i = ORDER.indexOf(n); return i < 0 ? (n >= 1000 ? n + 1 : ORDER[0]) : ORDER[i + 1] ?? 1000; };
 /* after those it goes on by lot, from 1000 */
 export function numbered(n) { return READY[n] ? decode(READY[n]) : hurry(() => lot((n * 5 + 1) % 6, n)); }

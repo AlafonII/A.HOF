@@ -12,8 +12,12 @@ export const SHEETS = {
   yellow: { peg: '#E3B400', paper: '#FFE61F', ink: '#1A1712', blend: 'multiply', inks: ['#FF8A1F', '#F4511E', '#F56400', '#1A1712', '#EF7BB0', '#29A3DB', '#FFFFFF'], names: ['light orange', 'vermilion', 'orange', 'black', 'pink', 'blue', 'white'] },
   blue: { peg: '#3E5BF0', paper: '#1F3FE0', ink: '#FFFFFF', blend: 'source-over', inks: ['#FFFFFF', '#FF8FC6', '#F56400', '#8FD4FF', '#0B1A66', '#FFE61F', '#37D39B'], names: ['white', 'pink', 'orange', 'pale blue', 'navy', 'yellow', 'green'] },
   orange: { peg: '#FF9A4D', paper: '#F56400', ink: '#17160F', blend: 'source-over', inks: ['#17160F', '#FAFCFD', '#FFD928', '#FFB3D6', '#8E2A00', '#1F3FE0', '#F5F1E6'], names: ['black', 'white', 'yellow', 'pink', 'brown', 'blue', 'cream'] },
+  pink: { peg: '#F08FBC', paper: '#FFB4D6', ink: '#1C1116', blend: 'source-over', inks: ['#F2331F', '#1F3FE0', '#FFFFFF', '#FF7A14', '#1C1116', '#FFE14D', '#8A2BB8'], names: ['red', 'blue', 'white', 'orange', 'black', 'yellow', 'violet'] },
+  green: { peg: '#2A8A70', paper: '#0D5C49', ink: '#FFFFFF', blend: 'source-over', inks: ['#FFFFFF', '#FF9CCB', '#FF6A14', '#8BE3BC', '#FFD92B', '#08332A', '#B9A6FF'], names: ['white', 'pink', 'orange', 'mint', 'yellow', 'dark green', 'lilac'] },
+  sky: { peg: '#6FBCE6', paper: '#9BD8F8', ink: '#101A33', blend: 'source-over', inks: ['#1F3FE0', '#FFFFFF', '#F5400F', '#FF8FC6', '#101A33', '#FFE14D', '#0B7358'], names: ['blue', 'white', 'red', 'pink', 'black', 'yellow', 'green'] },
   stone: { peg: '#D9BE97', paper: '#C9CED2', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#15181B', '#FFFFFF', '#5C6B78', '#D8344A', '#2F6FD6', '#F3C623'], names: ['orange', 'black', 'white', 'slate', 'red', 'blue', 'yellow'] },
 };
+for (const k in SHEETS) SHEETS[k].name = k;
 
 export function makePegs(cols, rows, r) {
   const out = [];

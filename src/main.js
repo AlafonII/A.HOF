@@ -525,13 +525,16 @@ function watch(list) {
 }
 
 /* ---- writing: a word, letter by letter, in whatever material is showing ---- */
-const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], cream: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], orange: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
+const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], cream: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], orange: [0, 1, 2, 3, 5], pink: [0, 1, 2, 6, 4], green: [0, 1, 2, 3, 4], sky: [0, 2, 1, 6, 4], stone: [0, 1, 2, 4, 5] };
 const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
 /* the first cord you add should show: an ink this poster has not used, that mixes well with what is there */
 function freshInk() {
   if (S.inked) return; const items = itemsOf(B()), used = new Set(B().cords.filter((c) => !c.neg).map((c) => c.ink)), all = SHEETS[S.doc.sheet].inks.map((_, i) => i).filter((i) => !used.has(i));
   S.next.ink = all.find((i) => { const it = { c: { ink: i } }; return blendOf([...items, it], it, S.doc.sheet) !== 'source-over'; }) ?? all[0] ?? 0;
+  // where ink covers, a crossing gets a colour of its own: the one that stands out most from the rest
+  const z = SHEETS[S.doc.sheet], rest = [z.paper, ...[S.next.ink, ...used].map((i) => z.inks[i] ?? z.paper)], gap = (i) => Math.min(...rest.map((q) => far(q, z.inks[i])));
+  S.next.cross = z.blend === 'multiply' ? undefined : all.filter((i) => i !== S.next.ink).sort((a, b) => gap(b) - gap(a))[0];
 }
 /* the next poster */
 function next() { settle(); stop(); S.p = S.last = following(S.p ?? S.last ?? 0); enter(numbered(S.p)); colours(); commit(); ui(); hint(''); }
@@ -848,15 +851,16 @@ function setMat(m) {
     if (S.touched && !S.told && !S.wall) { S.told = true; hint('drag the paper to turn it', 3600); }
   }).catch(() => { clearTimeout(slow); S.mat = 'print'; ui(); colours(); hint(window.AhofStage ? 'no 3d on this device' : 'the 3d didn\u2019t load. try again', 4000); });
 }
+const far = (p, q) => Math.hypot(...[1, 3, 5].map((i) => parseInt(p.slice(i, i + 2), 16) - parseInt(q.slice(i, i + 2), 16)));
 /* another paper: every ink goes to the one there that looks most like it and still shows */
 function repaper(to) {
   if (to === S.doc.sheet) return;
-  const a = SHEETS[S.doc.sheet], z = SHEETS[to], rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), far = (p, q) => Math.hypot(...rgb(p).map((v, i) => v - rgb(q)[i]));
+  const a = SHEETS[S.doc.sheet], z = SHEETS[to];
   // the inks in use choose first, and no two of them end up the same
-  const map = [], taken = new Set(), used = new Set([...S.doc.boards.flatMap((b) => b.cords.map((c) => c.ink)), S.next.ink]);
+  const map = [], taken = new Set(), used = new Set([...S.doc.boards.flatMap((b) => b.cords.flatMap((c) => [c.ink, c.into, c.cross])), S.next.ink, S.next.into, S.next.cross].filter((i) => i != null));
   for (const k of [...used, ...a.inks.keys()]) if (map[k] === undefined) { const ink = a.inks[k]; map[k] = z.inks.reduce((best, q, i) => { const d = far(q, ink === a.ink ? z.ink : ink) + (apart(q, z.paper) < 1.25 ? 900 : 0) + (taken.has(i) ? 400 : 0); return d < best[1] ? [i, d] : best; }, [0, 1e9])[0]; taken.add(map[k]); }
-  for (const b of S.doc.boards) for (const c of b.cords) c.ink = map[c.ink] ?? c.ink;
-  S.next.ink = map[S.next.ink] ?? 0; S.doc.sheet = to;
+  for (const c of [S.next, ...S.doc.boards.flatMap((b) => b.cords)]) for (const k of ['ink', 'into', 'cross']) if (c[k] != null) c[k] = map[c[k]] ?? c[k];
+  S.doc.sheet = to;
 }
 /* how far apart two colours read, 1 to 21 */
 const light = (h) => [1, 3, 5].reduce((sum, i, k) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return sum + [0.2126, 0.7152, 0.0722][k] * (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0);
@@ -875,7 +879,7 @@ function pick(c) { S.sel = c || null; ui(); touch(); }
 function change(o) {
   const c = target(), was = { ...c }; S.want = null; Object.assign(c, o); if ('w' in o || 'echo' in o) fit = true;
   if (S.sel && o.neg && !was.neg && !cutsSomething(c, B())) { Object.assign(c, { neg: was.neg, style: was.style }); hint('nothing there to cut', 2600); return ui(); }
-  Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
+  Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo, cross: c.cross, into: c.into });
   ui(); touch(); if (S.sel) { if ('w' in o) later(); else commit(); }
 }
 let timer; const later = (word) => { clearTimeout(timer); timer = setTimeout(commit, 350, word); };
@@ -888,6 +892,8 @@ function ui() {
   $$('[data-tool]').forEach((b) => press(b, b.dataset.tool === S.tool)); app.dataset.t = S.tool; app.dataset.m = S.mat;
   $$('[data-mat]').forEach((b) => press(b, b.dataset.mat === S.mat));
   $$('#inks button').forEach((b, i) => { const glows = S.mat === 'light' && s.names[i] === 'black'; b.firstChild.style.setProperty('--c', glows ? '#E4ECFB' : s.inks[i]); press(b, c.ink === i && !c.neg); b.setAttribute('aria-label', glows ? 'white' : s.names[i]); });
+  for (const k of ['into', 'cross']) $$(`#${k} button`).forEach((b, i) => { b.firstChild.style.setProperty('--c', s.inks[i]); press(b, c[k] === i); b.setAttribute('aria-label', s.names[i]); });
+  $('#fades').hidden = !c.echo;
   $$('#styles button').forEach((b) => press(b, b.dataset.style === (c.neg ? 'cut' : c.style)));
   $$('#echo button').forEach((b) => press(b, +b.dataset.n === c.echo));
   $$('#papers button').forEach((b) => press(b, b.dataset.sheet === S.doc.sheet));
@@ -986,6 +992,7 @@ function pop(b, p) { const open = $(p).hidden; closePops(); $(p).hidden = !open;
 
 function build() {
   $('#inks').innerHTML = SHEETS.white.inks.map((_, i) => `<button><i></i></button>`).join('');
+  for (const k of ['into', 'cross']) { $('#' + k).innerHTML = $('#inks').innerHTML; $$(`#${k} button`).forEach((b, i) => (b.onclick = () => { if (k === 'cross') S.inked = true; change({ [k]: target()[k] === i ? undefined : i }); })); }
   $$('#inks button').forEach((b, i) => (b.onclick = () => { S.inked = true; change({ ink: i, neg: false }); }));
   $('#papers').innerHTML = Object.entries(SHEETS).map(([k, s]) => `<button data-sheet="${k}" aria-label="${k === 'stone' ? 'grey' : k}" style="--c:${s.paper}"></button>`).join('');
   $$('#papers button').forEach((b) => (b.onclick = () => { repaper(b.dataset.sheet); colours(); commit(); ui(); }));
@@ -1020,7 +1027,7 @@ function build() {
     try { const o = JSON.parse(await f.text()); const doc = o.format === 'ahof-project' ? importClassic(o) : decode(JSON.stringify(o.ahof)); if (!doc.boards.length) throw 0; enter(doc); if (o.mat && o.mat !== S.mat) setMat(o.mat); colours(); commit(); ui(); } catch { hint('that is not an a.hof drawing', 3500); }
   };
   const P = $('#plates');
-  for (const n of [79, 63, 15, 117, 37, 113, 18, 10]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
+  for (const n of [110, 15, 162, 79, 175, 117, 63, 185]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
 
   // a mouse click leaves no focus behind, so space keeps meaning play
   document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help')) closePops(); } });

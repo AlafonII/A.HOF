@@ -2,7 +2,8 @@
 import { outline, radii, solve, TAU } from './band.js';
 import { SHEETS } from './compose.js';
 
-export const inkOf = (c, sheet) => (typeof c.ink === 'string' ? c.ink : SHEETS[sheet].inks[c.ink % 7]);
+export const tone = (ink, sheet) => (typeof ink === 'string' ? ink : SHEETS[sheet].inks[ink % 7]);
+export const inkOf = (c, sheet) => tone(c.ink, sheet);
 
 /* A span's sideways swing at fraction t of its length. */
 export const swing = (v, t) => (v ? v.x * Math.sin(Math.PI * t) + v.y * Math.sin(TAU * t) : 0);
@@ -119,7 +120,8 @@ export function paintMaking(ctx, items, sheet, px) {
 
 /* the echo: flat steps from the ink to the paper. Each one only covers what is paler than it, so they never add up to a glow */
 const ECHO = { x: -15, y: 17, fade: 0.52 };
-const step = (color, S, k) => { const a = rgb(S.paper), f = ECHO.fade ** k; return '#' + rgb(color).map((v, i) => Math.round(a[i] + (v - a[i]) * f).toString(16).padStart(2, '0')).join(''); }, flat = (S) => (S.blend === 'screen' ? 'lighten' : S.blend === 'multiply' ? 'darken' : 'source-over');
+/* `into` is the colour it fades to: the paper, unless the cord has another ink for that */
+export const step = (color, S, k, c) => { const own = c?.into != null, a = rgb(own ? tone(c.into, S.name) : S.paper), f = own ? 1 - k / c.echo : ECHO.fade ** k; return '#' + rgb(color).map((v, i) => Math.round(a[i] + (v - a[i]) * f).toString(16).padStart(2, '0')).join(''); }, flat = (S, c) => (c?.into != null ? 'source-over' : S.blend === 'screen' ? 'lighten' : S.blend === 'multiply' ? 'darken' : 'source-over');
 
 /* Pale ink has to cover, or it would vanish into the paper. So does black: it only has one black.
    And two inks only print over each other when the third colour is a clean one. Orange on blue
@@ -131,11 +133,14 @@ const black = (v) => v.every((q) => q < 50), muddy = (m) => {
 };
 export function blendOf(items, it, sheet) {
   const S = SHEETS[sheet], color = (i) => i.color || inkOf(i.c, sheet), v = rgb(color(it)), P = rgb(S.paper), on = over(v, P);
-  if (S.blend !== 'multiply') return S.blend;
+  if (it.c.cross != null || (it.c.echo && it.c.into != null)) return 'source-over'; if (S.blend !== 'multiply') return S.blend;
   if (v.every((q) => q > 215) || black(v) || (muddy(on) && !muddy(v)) || Math.hypot(...on.map((q, i) => q - v[i])) > 110) return 'source-over';
   for (const o of items) { if (o === it) break; if (o.c.neg || o.c.hide) continue; const u = rgb(color(o)); if (!black(u) && color(o) !== color(it) && muddy(over(u, on))) return 'source-over'; }
   return 'multiply';
 }
+
+/* the filled shapes under a cord, where it can print in a colour of its own */
+const under = (items, it) => (it.c.cross == null ? [] : items.slice(0, items.indexOf(it)).filter((o) => filled(o.c) && !o.c.neg && !o.c.hide && o.closed !== false && o.segs.length && o.c.ink !== it.c.ink));
 
 /* The art. */
 export function paintArt(ctx, items, sheet, opt = {}) {
@@ -154,12 +159,16 @@ export function paintArt(ctx, items, sheet, opt = {}) {
     if (!opt.noEcho) for (let k = c.echo; k > 0; k--) {
       ctx.save();
       ctx.translate(ECHO.x * k, ECHO.y * k); through(ctx, holes); // every step has the holes too, so they show it fading away
-      ctx.globalCompositeOperation = flat(S);
-      paintCord(ctx, c, segs, step(color, S, k), it.closed !== false, it.part, it.turns, opt.leaf);
+      ctx.globalCompositeOperation = flat(S, c);
+      paintCord(ctx, c, segs, step(color, S, k, c), it.closed !== false, it.part, it.turns, opt.leaf);
       ctx.restore();
     }
-    through(ctx, holes); ctx.globalAlpha = S.blend === 'source-over' ? 0.94 : 1;
+    through(ctx, holes); ctx.globalAlpha = S.blend === 'source-over' && c.into == null && c.cross == null ? 0.94 : 1;
     paintCord(ctx, c, segs, color, it.closed !== false, it.part, it.turns, opt.leaf);
+    ctx.globalAlpha = 1; for (const o of under(items, it)) {
+      ctx.save(); ctx.beginPath(); tracePath(ctx, o.segs, true); ctx.clip('evenodd'); through(ctx, m.size ? holesIn(items, o, m) : []);
+      paintCord(ctx, c, segs, tone(c.cross, sheet), it.closed !== false, it.part, it.turns, opt.leaf); ctx.restore();
+    }
     ctx.restore();
   }
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
@@ -209,7 +218,8 @@ export const stand = (c) => { if (c.style !== 'swell' && c.style !== 'five') ret
 export const standing = (items) => items.filter((i) => !i.c.hide && i.segs.length).map((i) => ({ ...i, c: stand(i.c) }));
 
 /* What a drawing is on paper, as a list: which outline, filled or stroked how wide, in
-   which colour, laid over the rest in which way, `holes` cut out of it one after the other.
+   which colour, laid over the rest in which way, `holes` cut out of it one after the other,
+   and only `within` another outline if there is one.
    Files are written from this. */
 export function plan(b, sheet, drawn) {
   const S = SHEETS[sheet], out = [], items = itemsOf(b), m = cuts(items);
@@ -217,8 +227,8 @@ export function plan(b, sheet, drawn) {
     const { c, segs } = it; if (!segs.length || c.hide || m.has(it)) continue;
     const col = c.neg ? S.paper : inkOf(c, sheet), k = railed(c), holes = holesIn(items, it, m).map((h) => h.segs);
     const one = (o = {}) => { for (const s of it.turns || [segs]) out.push({ segs: s, color: col, mode: c.neg ? 'source-over' : blendOf(items, it, sheet), alpha: 1, dx: 0, dy: 0, off: k && !c.neg ? k.off : [0], holes, ...(filled(c) || c.neg ? { fill: true } : { w: k ? k.w : it.turns ? thin(c.w) : c.w }), ...o }); };
-    if (!c.neg) for (let e = c.echo; e > 0; e--) one({ dx: ECHO.x * e, dy: ECHO.y * e, color: step(col, S, e), mode: flat(S) });
-    one();
+    if (!c.neg) for (let e = c.echo; e > 0; e--) one({ dx: ECHO.x * e, dy: ECHO.y * e, color: step(col, S, e, c), mode: flat(S, c) });
+    one(); for (const o of under(items, it)) one({ color: tone(c.cross, sheet), mode: 'source-over', holes: [...holes, ...holesIn(items, o, m).map((h) => h.segs)], within: o.segs });
   }
   if (drawn) for (const s of [...drafting(b).map((q) => [q, 0]), ...b.pegs.filter((g) => !g.off).map((g) => [{ t: 'A', x: g.x, y: g.y, r: 2.6, a0: 0, da: TAU, n: {} }, 1])]) out.push({ segs: [s[0]], color: S.ink, mode: 'source-over', alpha: 1, dx: 0, dy: 0, off: [0], holes: [], ...(s[1] ? { fill: true } : { w: 1 }) });
   return out;

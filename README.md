@@ -12,6 +12,7 @@ Designed by **AXLN**. Open `index.html`: no server, no install.
 - **move** a cord onto another peg, push a peg, or double click to add or remove one.
 - **pluck** the cords. Every one is a string, and its length is its note. A finger on a phone gets a magnifier when the pegs are close.
 - **print, cord, light**: one drawing, three materials. Two inks print over each other, except where they would turn to mud.
+- **colour**: ten papers. Pick the ink that shows where one shape crosses another, and the ink an echo fades into.
 - **board**: 3 by 3 pegs, 4 by 6, square, wide, tall, or 7 by 9. The paper follows.
 - **print the pegs**: the construction stays in the print.
 - **on a wall** (phones): the camera opens and the drawing hangs on the wall in front of you, as a poster, in cord or lit. Tap to place it, drag, pinch, twist, take the picture. Nothing leaves the phone.
