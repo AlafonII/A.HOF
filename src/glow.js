@@ -19,7 +19,7 @@ export class Glow {
       void main() {
         const float N = 14.; vec3 sum = vec3(0.); float px = area / ${N}.;
         for (float i = 0.; i < N; i++) {
-          float t = (i + spin) * 6.2831853 / N, r = h * .16, see = 1.; vec2 d = vec2(cos(t), sin(t));
+          float t = (i + spin) * 6.2831853 / N, r = h * .16 * pow(1.5, fract(i * .618 + spin) - .5), see = 1.; vec2 d = vec2(cos(t), sin(t));
           for (int k = 0; k < 13; k++) {
             float R = r * 1.5, m = r * 1.25; vec2 p = q + d * m / area; if (p.x < 0. || p.y < 0. || p.x > 1. || p.y > 1.) break;
             float lod = log2(max(1., m * 6.2831853 / N / px));

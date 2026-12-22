@@ -27,7 +27,7 @@ export class Lens {
         c.rgb += texture2D(glow, u).rgb * g;
         // film: what is brighter than white keeps its colour at first, then loses it
         float top = max(c.r, max(c.g, c.b)); vec3 hot = c.rgb / max(top, 1e-4); float over = max(0., top - .75);
-        vec3 s = mix(hot, vec3(1., .88 + .12 * hot.b, .62 + .38 * hot.b), .55 * (1. - exp(-over * over * .22))) * (.75 + .25 * (1. - exp(-over * 2.2)));
+        vec3 s = mix(hot, vec3(1., .88 + .12 * hot.b, .62 + .38 * hot.b), mix(.34, .55, smoothstep(0., .5, hot.b)) * (1. - exp(-over * over * .22))) * (.75 + .25 * (1. - exp(-over * 2.2)));
         c.rgb = mix(c.rgb, top > .75 ? s : c.rgb, lit);
         c.a = max(c.a, dim * (1. - c.a) + c.a);
         gl_FragColor = c;

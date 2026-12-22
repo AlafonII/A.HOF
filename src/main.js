@@ -61,8 +61,8 @@ const touch = () => { dirty = geo = true; };
 function margins(w, h, sheet) {
   if (app.classList.contains('writing')) return [72, 18, Math.max(0, innerHeight - (window.visualViewport?.height || innerHeight)) + 16, 18];
   if (app.classList.contains('bare')) return [h * 0.05, w * 0.05, h * 0.05, w * 0.05];
-  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : 164, 34, app.classList.contains('editing') ? 176 : 164];
-  if (small()) return sheet ? [54, 18, 8, 18] : [58, 18, S.doc && S.doc.boards.length > 1 ? 240 : 186, 18];
+  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : 190, 34, app.classList.contains('editing') ? 190 : 190];
+  if (small()) return sheet ? [54, 18, 8, 18] : [58, 18, S.doc && S.doc.boards.length > 1 ? 250 : 196, 18];
   const side = w >= 1700 ? 330 : 264;
   const wide = w >= 2200 ? 420 : side;
   return [80, wide, 100, w >= 1200 ? wide : Math.max(150, w * 0.15)]; // even on both sides, so the board sits in the middle of the page
@@ -502,7 +502,7 @@ const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
 function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
 const thumbs = matchMedia('(pointer: coarse)');
-function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : typed ? (thumbs.matches ? 'send' : 'copy link') : 'shuffle'; app.classList.toggle('typed', typed || app.classList.contains('writing')); app.classList.toggle('worded', !!S.word); }
+function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : typed ? (thumbs.matches ? 'share' : 'copy link') : 'shuffle'; app.classList.toggle('typed', typed || app.classList.contains('writing')); }
 function spell(raw) {
   const t = clean(raw), had = S.word || '';
   if (t.trim() === had.trim()) return;
@@ -856,7 +856,7 @@ function strip() {
     const c = document.createElement('canvas'); c.width = c.height = 92; thumb(c, b, S.doc.sheet); e.append(c); e.onclick = () => turn(i); w.append(e);
   });
   const add = (t, f, l) => { const e = document.createElement('button'); e.className = 't'; if (t === '-') e.innerHTML = '<i class="less"></i>'; else if (t[0] === '+') { e.innerHTML = '<i class="more"></i>'; e.append(t.slice(1)); } else e.textContent = t; e.setAttribute('aria-label', l || t); e.onclick = f; k.append(e); };
-  if (S.doc.boards.length < 12) if (many || past.length) add(many ? '+' : '+ copy', () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; commit(); hint('change this one, then press play', 4200); }, 'add a copy');
+  if (S.doc.boards.length < 12) { const more = $('#addboard').onclick = () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; commit(); hint('change this one, then press play', 4200); }; if (many || (past.length && !small())) add(many ? '+' : '+ board', more, 'add a board'); }
   if (many) { add('-', () => { settle(); stop(); S.doc.boards.splice(S.at, 1); S.at = Math.max(0, S.at - 1); S.sel = null; commit(); }, 'remove this board'); add(S.play ? 'stop' : 'play', () => (S.play ? stop() : play())); }
   w.scrollLeft = was; reveal(w.children[S.at]);
   if (focus) [...w.children, ...k.children].find((e) => e.getAttribute('aria-label') === focus || (focus === 'play' && e.textContent === 'stop'))?.focus();
@@ -1051,6 +1051,6 @@ const show = first && !asked && (called || !liked) && !query.has('plate'), want 
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
 if (show) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); }
 else if (want && want !== 'print') later_(900, () => setMat(want));
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'or pull a cord round some pegs')); }, 2600);
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'pull a cord round some pegs')); }, 2600);
 $('details').open = small();
 window.ahof = { S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };

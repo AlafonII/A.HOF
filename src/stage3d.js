@@ -86,7 +86,8 @@ const LAMPLIGHT = `
   vec3 out3 = normalize(vN); float up3 = clamp(out3.z, 0., 1.);
   vec3 side = texture2D(uGlow, (vB.xy + out3.xy * 9.) / uArea.z + .5).rgb * uStop;
   float high = exp(-pow(max(0., vB.z - uArea.x) / uArea.x, 2.) * 1.6);
-  totalEmissiveRadiance += diffuseColor.rgb * side * uLit * mix(1.15 * high, .1, up3 * up3);
+  vec3 over3 = (texture2D(uGlow, (vB.xy + vec2(26., 0.)) / uArea.z + .5).rgb + texture2D(uGlow, (vB.xy + vec2(-13., 22.5)) / uArea.z + .5).rgb + texture2D(uGlow, (vB.xy - vec2(13., 22.5)) / uArea.z + .5).rgb) / 3. * uStop;
+  totalEmissiveRadiance += diffuseColor.rgb * uLit * mix(side * 1.15 * high, over3 * .2, pow(up3, 6.));
   totalEmissiveRadiance += diffuseColor.rgb * uDay * (1. - uLit) * (1. - up3) * .3 * smoothstep(-2., 9., vB.z) * (1. - .55 * smoothstep(4., 60., vB.z));
   diffuseColor.rgb *= 1. - .9 * uLit;`;
 
@@ -95,7 +96,7 @@ class Tube {
   constructor(mat) {
     this.g = new BufferGeometry();
     const V = MAXPTS * (RADIAL + 1);
-    for (const [n, k] of [['position', 3], ['normal', 3], ['uv', 2]]) { const a = new BufferAttribute(new Float32Array(V * k), k); a.setUsage(DynamicDrawUsage); this.g.setAttribute(n, a); }
+    for (const [n, k] of [['position', 3], ['normal', 3], ['uv', 2], ['dim', 1]]) { const a = new BufferAttribute(new Float32Array(V * k), k); a.setUsage(DynamicDrawUsage); this.g.setAttribute(n, a); }
     const ix = new Uint32Array((MAXPTS - 1) * RADIAL * 6);
     let q = 0;
     for (let i = 0; i < MAXPTS - 1; i++) for (let j = 0; j < RADIAL; j++) {
@@ -110,15 +111,17 @@ class Tube {
   /* P: flat [x,y,z] list; the tube has radius rad and is shifted sideways by off */
   write(P, n, rad, off, closed, part, squash = SQUASH, bends) {
     n = Math.min(n, MAXPTS - 1);
-    const pos = this.g.attributes.position.array, nor = this.g.attributes.normal.array, uv = this.g.attributes.uv.array;
+    const pos = this.g.attributes.position.array, nor = this.g.attributes.normal.array, uv = this.g.attributes.uv.array, dim = this.g.attributes.dim.array;
     const last = closed ? n : n - 1;
     let L = 0;
     for (let i = 1; i <= last; i++) { const a = (i - 1) * 3, b = (i % n) * 3; L += Math.hypot(P[b] - P[a], P[b + 1] - P[a + 1]); }
     const rep = Math.max(1, Math.round(L / (rad * 8))) / L;
-    let run = 0, v = 0;
+    let run = 0, v = 0, far = 0, all = 0; const step3 = (c, w) => Math.hypot(P[c] - P[w], P[c + 1] - P[w + 1], P[c + 2] - P[w + 2]);
+    if (bends) for (let i = 1; i < n; i++) all += step3(i * 3, i * 3 - 3);
     for (let i = 0; i <= last; i++) {
       const c = (i % n) * 3, a = (closed ? (i - 1 + n) % n : Math.max(0, i - 1)) * 3, b = (closed ? (i + 1) % n : Math.min(n - 1, i + 1)) * 3;
       if (i) { const w = ((i - 1) % n) * 3; run += Math.hypot(P[c] - P[w], P[c + 1] - P[w + 1]); }
+      let dark = 0; if (bends) { if (i) far += step3(c, c - 3); const u = Math.max(0, Math.min(1, (Math.min(far, all - far) / (rad * 2) - 0.75) / 0.9)); dark = 1 - u * u * (3 - 2 * u); } // no light at the electrodes
       let tx = P[b] - P[a], ty = P[b + 1] - P[a + 1]; const l = Math.hypot(tx, ty) || 1;
       let nx = -ty / l, ny = tx / l, ux = 0, uy = 0, uz = 1;
       if (bends) { // glass turns down through the board, so its ring has to turn with it
@@ -129,11 +132,11 @@ class Tube {
         const f = (j / RADIAL) * Math.PI * 2, cs = Math.cos(f), sn = Math.sin(f), o = v * 3;
         nor[o] = nx * cs + ux * sn; nor[o + 1] = ny * cs + uy * sn; nor[o + 2] = uz * sn;
         pos[o] = P[c] + nx * (off + cs * rad) + ux * sn * rad * squash; pos[o + 1] = P[c + 1] + ny * (off + cs * rad) + uy * sn * rad * squash; pos[o + 2] = P[c + 2] + uz * sn * rad * squash;
-        uv[v * 2] = (j / RADIAL) * 2; uv[v * 2 + 1] = run * rep * 2;
+        uv[v * 2] = (j / RADIAL) * 2; uv[v * 2 + 1] = run * rep * 2; dim[v] = dark;
         v++;
       }
     }
-    for (const k of ['position', 'normal', 'uv']) { const a = this.g.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, v * a.itemSize); a.needsUpdate = true; }
+    for (const k of ['position', 'normal', 'uv', 'dim']) { const a = this.g.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, v * a.itemSize); a.needsUpdate = true; }
     const end = Math.max(0, Math.floor(last * part));
     this.g.setDrawRange(0, end * RADIAL * 6);
     // a loose end is round
@@ -201,8 +204,8 @@ export class Stage {
     m.uPulse = { value: 0 }; m.uOn = { value: 1 }; m.uClear = { value: 0 }; m.uGain = { value: 2.7 }; m.uFat = { value: 0 };
     m.onBeforeCompile = (s) => {
       s.uniforms.uLit = this.uLit; s.uniforms.uDay = this.uDay; s.uniforms.uPulse = m.uPulse; s.uniforms.uOn = m.uOn; s.uniforms.uClear = m.uClear; s.uniforms.uGain = m.uGain; s.uniforms.uFat = m.uFat;
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position; vN = normal;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn; uniform float uClear; uniform float uGain; uniform float uFat; uniform vec3 uDay; varying vec3 vB; varying vec3 vN;')
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float dim; varying float vDim; varying vec3 vB; varying vec3 vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position; vN = normal; vDim = dim;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn; uniform float uClear; uniform float uGain; uniform float uFat; uniform vec3 uDay; varying float vDim; varying vec3 vB; varying vec3 vN;')
         .replace('#include <map_fragment>', `#include <map_fragment>
           vec4 weave = texture2D(normalMap, vNormalMapUv); float deep = weave.a;
           diffuseColor.rgb *= mix((.5 + .62 * smoothstep(0., .95, deep)), 1., uLit);`)
@@ -216,9 +219,9 @@ export class Stage {
           // clear glass is bright in the middle, coated glass is the same all across
           vec3 neon = hue * (.3 * hue + .7) * mix(.3 + .95 * facing * facing, .22 + 1.02 * facing * facing, uClear) * uGain * mix(1.25, 1.1, uClear) + hue * .12;
           // a wide tube: deep colour at the edge, the discharge a hot line down the middle
-          neon = mix(neon, hue * (.5 * hue + .5) * (.2 + .5 * facing * facing + 1.5 * pow(facing, 9.)) * uGain + hue * .06, uFat * .85);
-          float line = smoothstep(.05, .0, abs(facing - .62)) * step(0., vN.y) * .05 + pow(1. - facing, 4.) * .12;
-          totalEmissiveRadiance += (neon * (.012 + .988 * uOn) * (1. + .5 * uPulse) + line * (.15 + .85 * uOn)) * uLit;
+          neon = mix(neon, hue * (.5 * hue + .5) * mix(.36 + .6 * facing * facing + pow(facing, 9.), .2 + .5 * facing * facing + 1.5 * pow(facing, 9.), uClear) * uGain + hue * .06, uFat * .85);
+          float line = pow(1. - facing, 4.) * .03;
+          totalEmissiveRadiance += (neon * (.012 + .988 * uOn * (1. - .97 * vDim)) * (1. + .5 * uPulse) + line * (.15 + .85 * uOn)) * uLit;
           totalEmissiveRadiance += hue * uDay * (1. - uLit) * (1. - clamp(vN.z, -1., 1.)) * .16 * smoothstep(-2., 14., vB.z);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
@@ -236,7 +239,7 @@ export class Stage {
     const sleeve = new LatheGeometry([[0, 1], [0.5, 1], [0.56, 0.96], [0.58, 0.9], [0.58, 0.12], [0.72, 0.06], [0.74, 0]].reverse().map(([x, y]) => new Vector2(x, y)), 28); sleeve.rotateX(Math.PI / 2);
     this.boots = lot(sleeve, dress(new MeshStandardMaterial({ color: '#1b1c1e', roughness: 0.55, side: DoubleSide })));
     const post = new CylinderGeometry(0.17, 0.24, 1, 14); post.rotateX(Math.PI / 2); post.translate(0, 0, 0.5);
-    this.posts = lot(post, dress(new MeshStandardMaterial({ color: '#dfe6ea', roughness: 0.15 }), '\ntotalEmissiveRadiance += side * uLit * .25;'));
+    this.posts = lot(post, dress(new MeshStandardMaterial({ color: '#dfe6ea', roughness: 0.15 }), '\ntotalEmissiveRadiance += side * uLit * .06;'));
     const join = new LatheGeometry([[0.5, -0.62], [0.545, -0.6], [0.555, -0.55], [0.555, -0.28], [0.525, -0.22], [0.525, 0.22], [0.555, 0.28], [0.555, 0.55], [0.545, 0.6], [0.5, 0.62]].map(([x, y]) => new Vector2(x, y)), 32); join.rotateZ(Math.PI / 2);
     this.joins = lot(join, dress(new MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.34, metalness: 0.85, side: DoubleSide })));
     const wire = new TorusGeometry(0.535, 0.045, 8, 28); wire.rotateY(Math.PI / 2);
@@ -568,7 +571,7 @@ export class Stage {
       const x = (s.x0 + s.x1) / 2, y = (s.y0 + s.y1) / 2; if (took.some((q) => Math.hypot(q[0] - x, q[1] - y) < it.c.w * 9)) continue;
       let i = it.A.findIndex((a) => a >= at); if (i < 0) i = 0;
       took.push([x, y]); const th = Math.atan2(-(s.y1 - s.y0), s.x1 - s.x0);
-      for (const o of k.off) out.push([x - this.view.cx + Math.sin(th) * o, this.view.cy - y - Math.cos(th) * o, this.high(it, i), th, k.w]);
+      for (const o of it.c.style === 'inline' ? [0] : k.off) out.push([x - this.view.cx + Math.sin(th) * o, this.view.cy - y - Math.cos(th) * o, this.high(it, i), th, k.w]);
     }
   }
   fix(ends, holds, joins, up) {
@@ -616,12 +619,12 @@ export class Stage {
     const ground = paper.clone().lerp(night, lit);
     for (const it of items) if (it.c.echo && !it.c.neg) {
       const q = M / area; m.setTransform(q, 0, 0, q, M / 2 - v.cx * q, M / 2 - v.cy * q);
-      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-11 * e, 13 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.78 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
+      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-11 * e, 13 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.88 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
       m.setTransform(1, 0, 0, 1, 0, 0);
     }
     if (day > 0.01) { // a cord tints the board next to it, and no further
-      m.globalCompositeOperation = 'multiply'; py.down(); const near = py.fade(py.up(3, 1)); m.globalAlpha = 0.3 * day * this.rise; m.drawImage(near, 0, 0, M, M);
-      py.down(); const wide = py.fade(py.up(5, 1)); m.globalAlpha = 0.05 * day * this.rise; m.drawImage(wide, 0, 0, M, M);
+      m.globalCompositeOperation = 'multiply'; py.down(); const near = py.fade(py.up(3, 1)); m.globalAlpha = 0.16 * day * this.rise; m.drawImage(near, 0, 0, M, M);
+      py.down(); const wide = py.fade(py.up(5, 1)); m.globalAlpha = 0.02 * day * this.rise; m.drawImage(wide, 0, 0, M, M);
     }
     this.mapTex.needsUpdate = true;
     if (lit > 0.01) {
