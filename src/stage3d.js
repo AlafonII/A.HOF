@@ -205,7 +205,7 @@ export class Stage {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn; uniform float uClear; uniform float uGain; uniform vec3 uDay; varying vec3 vB; varying vec3 vN;')
         .replace('#include <map_fragment>', `#include <map_fragment>
           vec4 weave = texture2D(normalMap, vNormalMapUv); float deep = weave.a;
-          diffuseColor.rgb *= mix((.34 + .78 * smoothstep(0., .95, deep)), 1., uLit);`)
+          diffuseColor.rgb *= mix((.5 + .62 * smoothstep(0., .95, deep)), 1., uLit);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           float edge = dot(nonPerturbedNormal, normalize(vViewPosition));
           if (uLit < .5 && edge < .3 * (1. - deep)) discard; // the outline is bumpy, as the braid is
@@ -214,7 +214,7 @@ export class Stage {
           float facing = clamp(dot(nonPerturbedNormal, normalize(vViewPosition)), 0., 1.);
           vec3 hue = diffuseColor.rgb;
           // clear glass is bright in the middle, coated glass is the same all across
-          vec3 neon = hue * mix(.62 + .44 * facing, .42 + .72 * facing, uClear) * uGain;
+          vec3 neon = hue * (.3 * hue + .7) * mix(.3 + .95 * facing * facing, .22 + 1.02 * facing * facing, uClear) * uGain * mix(1.25, 1.1, uClear) + hue * .12;
           float line = smoothstep(.05, .0, abs(facing - .62)) * step(0., vN.y) * .05 + pow(1. - facing, 4.) * .12;
           totalEmissiveRadiance += (neon * (.012 + .988 * uOn) * (1. + .5 * uPulse) + line * (.15 + .85 * uOn)) * uLit;
           totalEmissiveRadiance += hue * uDay * (1. - uLit) * (1. - clamp(vN.z, -1., 1.)) * .16 * smoothstep(-2., 14., vB.z);
@@ -351,7 +351,7 @@ export class Stage {
 
   /* The same tube, opened at s: both ends turn a quarter circle and go down. */
   open(P, n, it, gap, g) {
-    const A = it.A, T = it.T, w = it.c.w, k = it.c.style === 'inline' ? rails(w).w : w, r = k * 0.62, half = (k * 1.16 + r) * g, out = [];
+    const A = it.A, T = it.T, w = it.c.w, k = it.c.style === 'inline' ? rails(w).w : w, r = k * 0.62, half = (k * 0.68 + r) * g, out = [];
     const at = (s) => { s = ((s % T) + T) % T; let i = 0, j = n - 1; while (i < j) { const m = (i + j + 1) >> 1; if (A[m] <= s) i = m; else j = m - 1; } const q = (i + 1) % n, f = Math.min(1, (s - A[i]) / Math.max(1e-6, (q ? A[q] : T) - A[i])); return [0, 1, 2].map((e) => P[i * 3 + e] + (P[q * 3 + e] - P[i * 3 + e]) * f); };
     const a = at(gap + half), a2 = at(gap + half + 2), b = at(gap - half), b2 = at(gap - half - 2);
     const dir = (p, q) => { const l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1; return [(p[0] - q[0]) / l, (p[1] - q[1]) / l]; }, u = dir(a, a2), v = dir(b, b2);
@@ -516,7 +516,7 @@ export class Stage {
         const key = still ? [sigOf(it), sig, cutSig, up, o, it.part ?? 1, qn, v.cx, v.cy, glass, op && it.gap].join() : 0;
         if (!key || tube.key !== key) tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1, SQUASH + (1 - SQUASH) * glass, bends);
         tube.key = key; const m = tube.mesh.material;
-        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1; m.uGain.value = 2.7 * Math.max(0.58, Math.min(1.1, 24 / Math.max(k.w, 1) * this.stop)); m.uClear.value = col.r > 0.5 && col.b < 0.12 && col.g < 0.35 ? 1 : 0;
+        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1; m.uGain.value = 2.7 * Math.max(0.58, Math.min(1.1, 24 / Math.max(k.w, 1) * this.stop)); m.uClear.value = col.r > 0.5 && col.b < 0.12 && col.g < 0.6 ? 1 : 0;
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;
@@ -700,7 +700,9 @@ const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i
 /* Ink that is black by day burns white at night. */
 const isBlack = (c) => 0.21 * c.r + 0.72 * c.g + 0.07 * c.b < 0.02;
 /* and white, which is already all the light there is, is turned down so it does not burn out */
-function lamp(c, lit) { if (isBlack(c)) return new Color('#1a1c1e').lerp(new Color('#C4D4F5'), lit); const w = Math.min(c.r, c.g, c.b); return w > 0.5 ? c.clone().multiplyScalar(1 - 0.5 * lit * (w - 0.5) * 2) : c; }
+function lamp(c, lit) {
+  if (c.r > 0.5 && c.b < 0.12 && c.g < 0.35) { const q = c.clone(); q.g *= 1 + 0.75 * lit; return q; } // light looks redder than ink does, so orange has to start out warmer
+  if (isBlack(c)) return new Color('#1a1c1e').lerp(new Color('#C4D4F5'), lit); const w = Math.min(c.r, c.g, c.b); return w > 0.5 ? c.clone().multiplyScalar(1 - 0.5 * lit * (w - 0.5) * 2) : c; }
 
 const within = (poly, x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if (b > y !== e > y && x < ((d - a) * (y - b)) / (e - b) + a) c = !c; } return c; };
 /* corners only: points along a straight edge make slivers, and slivers let light through */

@@ -70,7 +70,7 @@ export class Lens {
   show(lit) {
     const O = this.out.uniforms, u = Math.max(0, Math.min(1, (this.n - 3) / 20));
     O.a.value = this.a.texture; O.b.value = this.b ? this.b.texture : null; O.n.value = Math.max(1, this.n); O.m.value = u * u * (3 - 2 * u);
-    O.glow.value = this.mips[0].texture; O.g.value = 0.16 * lit; O.lit.value = lit;
+    O.glow.value = this.mips[0].texture; O.g.value = 0.2 * lit; O.lit.value = lit;
     this.pass(this.out, null);
   }
 }
