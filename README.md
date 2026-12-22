@@ -30,6 +30,7 @@ Press `?` for the keys. Everything can also be drawn with the keyboard: arrows w
 npm install
 npm run build   # writes app.js and stage3d.js
 npm test        # 4,600 checks on the wrapping
+npm run ship -- ../PORTFOLIO_ASCII/public/ahof   # puts it on the site
 ```
 
 Add `?embed` to show only the drawing inside another page, `?plate=red` to open a given one, `?mat=light` to open in a given material.
