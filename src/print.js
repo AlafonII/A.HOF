@@ -80,6 +80,7 @@ const holesIn = (items, it, m) => (filled(it.c) ? items.filter((q, i) => m.has(q
 
 /* segs may come from a band or from a morph; both are lists of arcs and lines */
 export function paintCord(ctx, c, segs, color, closed = true, part = 1, turns = null, leaf = null) {
+  if (part <= 0) return; // a round cap would leave a dot
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   if (filled(c) && closed) return roll(ctx, segs, leaf ? poured(part) : part, () => { ctx.beginPath(); tracePath(ctx, segs, true); ctx.fillStyle = color; ctx.fill('evenodd'); });
   ctx.strokeStyle = color;

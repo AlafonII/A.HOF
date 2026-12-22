@@ -734,11 +734,11 @@ function draw(t, dt) {
   pc.style.opacity = flat;
   if (flat > 0) {
     // standing up, the sheet grows until it is the table
-    const u = Math.min(1, look.rise / 0.13), g = u * u * (3 - 2 * u), L = leaf(), k = view.k * dpr, W = pc.width, H = pc.height, mix = (a, b) => a + (b - a) * g, drop = (look.slide || 0) * H * 1.05;
-    const X = mix((L[0] - view.cx) * k + view.ox * dpr, 0), Y = mix((L[1] - view.cy) * k + view.oy * dpr, 0), w = mix(L[2] * k, W), h = mix(L[3] * k, H), kv = drop ? { ...view, oy: view.oy + drop / dpr } : view;
+    const u = Math.min(1, look.rise / 0.13), g = u * u * (3 - 2 * u), L = leaf(), k = view.k * dpr, W = pc.width, H = pc.height, mix = (a, b) => a + (b - a) * g, beside = small() && H > W, drop = (look.slide || 0) * (beside ? W : H) * 1.05, dx = beside ? drop : 0, dy = beside ? 0 : drop; // on a phone it comes in from the side, clear of the buttons
+    const X = mix((L[0] - view.cx) * k + view.ox * dpr, 0), Y = mix((L[1] - view.cy) * k + view.oy * dpr, 0), w = mix(L[2] * k, W), h = mix(L[3] * k, H), kv = drop ? { ...view, ox: view.ox + dx / dpr, oy: view.oy + dy / dpr } : view;
     px.setTransform(1, 0, 0, 1, 0, 0); if (drop && S.under) px.drawImage(S.under, 0, 0, W, H); else { px.fillStyle = PAGE.paper; px.fillRect(0, 0, W, H); }
-    px.save(); px.fillStyle = SHEETS[S.doc.sheet].paper; if (g < 1) for (const [a, b, c] of [[0.16, 3, 1], [0.15, 34, 13]]) { px.shadowColor = `rgb(20 24 28 / ${a * (1 - g)})`; px.shadowBlur = b * dpr; px.shadowOffsetY = c * dpr; px.fillRect(X, Y + drop, w, h); }
-    px.shadowColor = 'transparent'; px.beginPath(); px.rect(X, Y + drop, w, h); px.clip(); px.fill();
+    px.save(); px.fillStyle = SHEETS[S.doc.sheet].paper; if (g < 1) for (const [a, b, c] of [[0.16, 3, 1], [0.15, 34, 13]]) { px.shadowColor = `rgb(20 24 28 / ${a * (1 - g)})`; px.shadowBlur = b * dpr; px.shadowOffsetY = c * dpr; px.fillRect(X + dx, Y + dy, w, h); }
+    px.shadowColor = 'transparent'; px.beginPath(); px.rect(X + dx, Y + dy, w, h); px.clip(); px.fill();
     paintBoard(px, s, kv, dpr, S.doc.sheet, { hot: S.hot, near: hold ? toBoard(...hold.pen) : onSheet() && toBoard(...S.pen), show: Math.max(S.tool === 'pluck' ? 0 : 0.5 * look.ring, look.make || 0, s.items.length ? 0 : 0.6), drawn: S.doc.drawn && B() });
     px.restore();
   }
