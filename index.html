@@ -53,8 +53,8 @@
   </div>
 
   <div id="helpbox" class="pop" hidden>
-    <p class="lead">Pull a cord round some pegs. It snaps tight, and prints.</p>
-    <p>I built it while working through a graphic design manual, to play with what it says about shape, contrast and rhythm.</p>
+    <p class="lead">Pull a cord round some pegs. It snaps tight and prints flat.</p>
+    <p>I made it while working through an old graphic design manual. I wanted to try its exercises with my hands.</p>
     <p class="far">On a phone, you can hang yours on your own wall.</p>
     <p class="near">Every cord is a string. Pluck a long one, then a short one.</p>
     <dl>
@@ -96,7 +96,7 @@
   <div class="foot">
     <div class="duo"><button id="weave" class="big">shuffle</button><input id="say" class="say" type="text" maxlength="24" placeholder="or a word" aria-label="write a word" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>
     <div class="boards" id="boards" role="group" aria-label="boards"></div>
-    <div class="keys"><button class="t" id="made" hidden>how it’s made</button><div class="keys" id="boardkeys"></div></div>
+    <div class="keys"><button class="t" id="made" hidden>how it’s made</button><button class="t" id="share" hidden>share</button><div class="keys" id="boardkeys"></div></div>
   </div>
 
   <i id="insets" hidden></i>
@@ -109,17 +109,18 @@
       <h2 id="who">next cord</h2>
       <div class="inks" id="inks" role="group" aria-label="ink"></div>
       <div class="styles" id="styles" role="group" aria-label="style">
-        <button data-style="line"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="4" y="4" width="26" height="12" rx="6" stroke-width="4"/></svg>line</button><button data-style="inline"><svg viewBox="0 0 34 20" aria-hidden="true"><path d="M1 5h32M1 10h32M1 15h32" stroke-width="2.4"/></svg>triple</button><button data-style="five"><svg viewBox="0 0 34 20" aria-hidden="true"><path d="M1 2h32M1 6h32M1 10h32M1 14h32M1 18h32" stroke-width="1.5"/></svg>five</button><button data-style="solid"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="3" y="3" width="28" height="14" rx="7" class="f"/></svg>solid</button><button data-style="cut"><svg viewBox="0 0 34 20" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h32v18H1zM12 6a4 4 0 0 0 0 8h10a4 4 0 0 0 0-8z" class="f"/></svg>cut</button><button data-style="swell"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="2" y="1" width="30" height="18" rx="9"/><rect x="5" y="4" width="24" height="12" rx="6"/><rect x="8" y="7" width="18" height="6" rx="3"/></svg>swell</button>
+        <button data-style="line"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="4" y="4" width="26" height="12" rx="6" stroke-width="4"/></svg>line</button><button data-style="inline"><svg viewBox="0 0 34 20" aria-hidden="true"><path d="M1 5h32M1 10h32M1 15h32" stroke-width="2.4"/></svg>3 lines</button><button data-style="five"><svg viewBox="0 0 34 20" aria-hidden="true"><path d="M1 2h32M1 6h32M1 10h32M1 14h32M1 18h32" stroke-width="1.5"/></svg>5 lines</button><button data-style="solid"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="3" y="3" width="28" height="14" rx="7" class="f"/></svg>solid</button><button data-style="cut"><svg viewBox="0 0 34 20" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h32v18H1zM12 6a4 4 0 0 0 0 8h10a4 4 0 0 0 0-8z" class="f"/></svg>cut</button><button data-style="swell"><svg viewBox="0 0 34 20" aria-hidden="true"><rect x="2" y="1" width="30" height="18" rx="9"/><rect x="5" y="4" width="24" height="12" rx="6"/><rect x="8" y="7" width="18" height="6" rx="3"/></svg>rings</button>
       </div>
       <label class="row" id="wrow"><span>thickness</span><span class="wedge">
         <svg viewBox="0 0 200 28" preserveAspectRatio="none" aria-hidden="true"><path d="M0 13L200 2V26L0 15Z"/></svg>
         <input type="range" id="w" min="4" max="70" step="1"></span></label>
     </section>
     <section class="pegs">
-      <h2>pegs</h2>
-      <label class="row"><span>size</span><input type="range" id="r" min="10" max="46" step="0.5"></label>
-      <div class="row"><span>grid</span><div class="grid"><div class="step"><button data-step="cols,-1" aria-label="fewer across"><i class="less"></i></button><output id="cols"></output><button data-step="cols,1" aria-label="more across"><i class="more"></i></button></div><span>×</span><div class="step"><button data-step="rows,-1" aria-label="fewer down"><i class="less"></i></button><output id="rows"></output><button data-step="rows,1" aria-label="more down"><i class="more"></i></button></div></div></div>
-      <div class="row"><button id="keep" aria-pressed="false">leave the pegs in</button></div>
+      <h2>board</h2>
+      <div class="sizes" id="sizes" role="group" aria-label="board size"></div>
+      <div class="row"><span>pegs</span><div class="grid"><div class="step"><button data-step="cols,-1" aria-label="fewer across"><i class="less"></i></button><output id="cols"></output><button data-step="cols,1" aria-label="more across"><i class="more"></i></button></div><span>×</span><div class="step"><button data-step="rows,-1" aria-label="fewer down"><i class="less"></i></button><output id="rows"></output><button data-step="rows,1" aria-label="more down"><i class="more"></i></button></div></div></div>
+      <label class="row"><span>peg size</span><input type="range" id="r" min="10" max="46" step="0.5"></label>
+      <div class="row"><button id="keep" aria-pressed="false">print the pegs</button></div>
     </section>
     <section class="paper">
       <h2>paper</h2>
@@ -128,7 +129,7 @@
     <details class="extra">
       <summary>more</summary>
       <div class="row"><span>echo</span><div class="seg" id="echo" role="group" aria-label="echo"><button data-n="0">0</button><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button></div></div>
-      <div class="row"><button id="clear">start empty</button><button id="addboard">+ board</button></div>
+      <div class="row"><button id="clear">start empty</button><button id="addboard">+ copy</button></div>
     </details>
   </div></aside>
 

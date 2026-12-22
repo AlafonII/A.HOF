@@ -54,6 +54,13 @@ export class Wall {
     const k = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = img.naturalWidth * k; c.height = img.naturalHeight * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src);
     this.release(); this.photo = true; this.goal = null; this.q = [0, 0, 0, 1]; this.use(c, c.width, c.height);
   }
+  /* no camera: a plain wall, with daylight coming in from the left */
+  plain() {
+    const c = document.createElement('canvas'), W = (c.width = 1500), H = (c.height = 2000), x = c.getContext('2d'), wash = (g, stops) => { stops.forEach(([k, v]) => g.addColorStop(k, v)); x.fillStyle = g; x.fillRect(0, 0, W, H); };
+    wash(x.createLinearGradient(0, 0, W, H * 0.4), [[0, '#EFE9DF'], [0.55, '#DDD5C8'], [1, '#BFB5A6']]); wash(x.createRadialGradient(W * 0.2, H * 0.3, 0, W * 0.2, H * 0.3, W), [[0, 'rgb(255 250 240 / .55)'], [1, 'rgb(255 250 240 / 0)']]);
+    for (let i = 0; i < 26000; i++) { x.fillStyle = i % 2 ? 'rgb(255 255 255 / .05)' : 'rgb(70 60 45 / .045)'; x.fillRect(Math.random() * W, Math.random() * H, 1 + Math.random() * 3, 1 + Math.random() * 3); }
+    this.release(); this.photo = true; this.goal = null; this.q = [0, 0, 0, 1]; this.use(c, W, H);
+  }
   use(src, w, h) { this.src = src; this.fresh = true; this.w = w; this.h = h; if (this.goal) this.q = this.goal; this.at = null; this.look(true); }
   release() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; }
   close() { this.shut = true; this.release(); removeEventListener('deviceorientation', this.heard); }

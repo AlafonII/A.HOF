@@ -323,7 +323,7 @@ export class Stage {
      of a cord that crosses itself. */
   stack(all, pegs) {
     const items = all.filter((i) => !i.ghost), sig = items.map(sigOf).join() + '|' + pegs.length;
-    if (sig !== this.sig) {
+    if (sig !== this.sig || items.some((i) => !this.mem.has(i.c))) { // a copy has the same shape but cords of its own
       this.sig = sig; const was = this.mem; this.mem = new Map();
       this.max = this.lay(items, pegs); this.maxG = 0; for (const it of items) it.gap = it.n ? this.seam(it, items) : null;
       for (const it of items) { const { X, Y, Z, A, D, T, n, th, z, gap } = it; this.mem.set(it.c, { X, Y, Z, A, D, T, n, th, z, gap }); }
@@ -476,7 +476,7 @@ export class Stage {
       this.pegs.setColorAt(i, hh ? base.clone().lerp(hc, 0.55) : base);
     }
     this.pegs.instanceMatrix.needsUpdate = true; this.pegs.instanceColor.needsUpdate = true;
-    this.scene.environmentIntensity = 0.33 * (1 - lit) + 0.012;
+    this.scene.environmentIntensity = 0.33 * (1 - lit) + (shown.length ? 0.012 : 0.05 + 0.2 * lit); // an empty board at night still shows its pegs
 
     // a cut opens everything laid down before it
     const cutSig = cuts.map((q) => q.i + ':' + sigOf(shown[q.i])).join();
@@ -621,7 +621,7 @@ export class Stage {
     const ground = paper.clone().lerp(night, lit);
     for (const it of items) if (it.c.echo && !it.c.neg) {
       const q = M / area; m.setTransform(q, 0, 0, q, M / 2 - v.cx * q, M / 2 - v.cy * q);
-      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-11 * e, 13 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.88 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
+      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-15 * e, 17 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.88 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
       m.setTransform(1, 0, 0, 1, 0, 0);
     }
     if (day > 0.01) { // a cord tints the board next to it, and no further

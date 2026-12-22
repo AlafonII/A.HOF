@@ -1,7 +1,7 @@
 import * as band from './band.js';
 import { SHEETS, PLATES, PITCH, plate, board, weave, cord } from './compose.js';
-import { paintArt, paintNear, paintMaking, paintDraft, itemsOf, filled, stand, standing } from './print.js';
-import { numbered } from './poster.js';
+import { paintArt, paintNear, paintMaking, paintDraft, itemsOf, filled, blendOf, stand, standing } from './print.js';
+import { numbered, sized, poster, SIZES } from './poster.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
 import { write, lines, clean } from './letters.js';
 import * as sound from './sound.js';
@@ -62,7 +62,7 @@ const touch = () => { dirty = geo = true; };
 function margins(w, h, sheet) {
   if (app.classList.contains('writing')) return [72, 18, Math.max(0, innerHeight - (window.visualViewport?.height || innerHeight)) + 16, 18];
   if (app.classList.contains('bare')) return [h * 0.05, w * 0.05, h * 0.05, w * 0.05];
-  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : 190, 34, app.classList.contains('editing') ? 190 : 190];
+  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : w < 740 ? 206 : 190, 34, app.classList.contains('editing') ? 190 : 190];
   if (small()) return sheet ? [54, 18, 8, 18] : [58, 18, S.doc && S.doc.boards.length > 1 ? 250 : 196, 18];
   const side = w >= 1700 ? 330 : 264;
   const wide = w >= 2200 ? 420 : side;
@@ -75,11 +75,13 @@ function bounds(b = B(), doc = S.doc) {
   for (const g of P) { x0 = Math.min(x0, g.x); x1 = Math.max(x1, g.x); y0 = Math.min(y0, g.y); y1 = Math.max(y1, g.y); }
   return [x0, y0, x1, y1];
 }
-/* The sheet it is printed on: always 5 by 7, standing or lying, with air around the drawing. */
+/* The sheet it is printed on: 5 by 7, square, or twice as long as wide, whichever wastes the least paper, with air around the drawing. */
+const CUTS = [0.5, 1 / 1.4, 1, 1.4, 2];
 export function leaf(doc = S.doc) {
-  const E = doc.boards.map((b) => extent(b, doc)), [x0, y0, x1, y1] = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))), w = x1 - x0, h = y1 - y0, m = Math.max(w, h) * 0.07, r = w > h ? 1.4 : 1 / 1.4, W = Math.max(w + 2 * m, (h + 2 * m) * r);
+  const E = doc.boards.map((b) => extent(b, doc)), [x0, y0, x1, y1] = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))), w = x1 - x0, h = y1 - y0, m = Math.max(w, h) * 0.08, wide = (q) => Math.max(w + 2 * m, (h + 2 * m) * q), r = CUTS.reduce((a, q) => (wide(q) ** 2 / q < wide(a) ** 2 / a ? q : a)), W = wide(r);
   return [(x0 + x1 - W) / 2, (y0 + y1 - W / r) / 2, W, W / r];
 }
+const onSheet = () => { if (!S.pen) return false; const p = toBoard(...S.pen), [x, y, w, h] = leaf(); return p.x > x && p.y > y && p.x < x + w && p.y < y + h; };
 function frameView() {
   const tight = small() && !(innerHeight < 520 && innerWidth > innerHeight), sheet = tight && app.classList.contains('editing');
   const w = innerWidth, h = Math.round(innerHeight * (sheet ? 0.46 : 1));
@@ -118,7 +120,7 @@ function zoomAt(f, x, y) {
 /* the board with its cords and echoes: what has to fit */
 function extent(b = B(), doc = S.doc) {
   let wide = 24, echo = 0; for (const c of b.cords) { if (c.style !== 'solid') wide = Math.max(wide, c.w); echo = Math.max(echo, c.echo); }
-  const [x0, y0, x1, y1] = bounds(b, doc), m = b.r + wide / 2 + 6; return [x0 - m - echo * 11, y0 - m, x1 + m, y1 + m + echo * 13];
+  const [x0, y0, x1, y1] = bounds(b, doc), m = b.r + wide / 2 + 6; return [x0 - m - echo * 15, y0 - m, x1 + m, y1 + m + echo * 17];
 }
 /* the standing board, seen from where it is now, fills the same rectangle */
 function fit3d(tilt) {
@@ -282,7 +284,7 @@ pc.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch' && (e.width > 48 || e.height > 48)) return; // a palm, not a finger
   // a stroke under way is left alone, unless it has barely begun: then this is a pinch
   if (hold && hold.far && hold.kind !== 'orbit' && !(hold.run < 24 && !S.hot.size && performance.now() - hold.t < 350)) return;
-  closePops(); hands(); homing++; S.key = null; S.path = [];
+  closePops(); hands(true); homing++; S.key = null; S.path = [];
   fingers.set(e.pointerId, [e.clientX, e.clientY]);
   if (fingers.size > 1) { cancel(); pinch = fingers.size === 2 ? spread() : null; return; }
   stop();
@@ -386,15 +388,18 @@ function grab(p) {
 }
 
 function movePeg(i, x, y) {
-  const P = B().pegs, g = P[i], [x0, y0, x1, y1] = bounds(), out = S.doc.cols ? 45 : 200;
+  const P = B().pegs, g = P[i], [x0, y0, x1, y1] = bounds(), out = S.doc.cols ? 45 : 200, LEAST = 11;
   x = Math.max(x0 - out, Math.min(x1 + out, x)); y = Math.max(y0 - out, Math.min(y1 + out, y));
+  for (const q of P) q.want ??= q.r;
   for (let guard = 0; guard < 400; guard++) {
     const dx = x - g.x, dy = y - g.y, L = Math.hypot(dx, dy); if (L < 0.05) break;
     const k = Math.min(1, 3 / L); let nx = g.x + dx * k, ny = g.y + dy * k;
-    for (let r = 0; r < 3; r++) P.forEach((q, j) => { if (j === i || q.off) return; const ex = nx - q.x, ey = ny - q.y, D = Math.hypot(ex, ey) || 1, m = q.r + g.r + 5; if (D < m) { nx = q.x + (ex / D) * m; ny = q.y + (ey / D) * m; } });
+    for (let r = 0; r < 3; r++) P.forEach((q, j) => { if (j === i || q.off) return; const ex = nx - q.x, ey = ny - q.y, D = Math.hypot(ex, ey) || 1, m = 2 * LEAST + 5; if (D < m) { nx = q.x + (ex / D) * m; ny = q.y + (ey / D) * m; } });
     if (Math.hypot(nx - g.x, ny - g.y) < 0.02) break;
-    if (P.some((q, j) => j !== i && !q.off && Math.hypot(nx - q.x, ny - q.y) < q.r + g.r + 3)) break;
+    if (P.some((q, j) => j !== i && !q.off && Math.hypot(nx - q.x, ny - q.y) < 2 * LEAST + 3)) break;
     g.x = nx; g.y = ny;
+    // two pegs too close share what room there is, and get their size back when it is over
+    P.forEach((q, a) => { if (q.off) return; q.r = q.want; P.forEach((o, b) => { if (a === b || o.off) return; const ex = q.x - o.x, ey = q.y - o.y, room = Math.sqrt(ex * ex + ey * ey) - 5; if (room < q.want + o.want) q.r = Math.min(q.r, (room * q.want) / (q.want + o.want)); }); });
     for (const c of B().cords) band.solve(c.nodes, c.closed !== false, B().pegs);
     if (k === 1) break;
   }
@@ -445,7 +450,7 @@ pc.addEventListener('pointerleave', () => { S.pen = null; dirty = true; });
 pc.addEventListener('contextmenu', (e) => e.preventDefault());
 pc.addEventListener('wheel', (e) => {
   const pinching = e.ctrlKey || e.metaKey; if (embed && !pinching) return; // inside another page, that page scrolls
-  e.preventDefault(); hands(); lastMove = performance.now();
+  e.preventDefault(); hands(true); lastMove = performance.now();
   if (!pinching && look.zoom > 1 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { look.dx -= e.deltaX; look.dy -= e.deltaY; return zoomed(); }
   zoomAt(Math.exp(-e.deltaY * (pinching ? 0.01 : 0.0016)), e.clientX, e.clientY);
 }, { passive: false });
@@ -484,7 +489,7 @@ function enter(doc, auto) {
   hint(''); if (S.doc) { settle(); stop(); }
   if (S.doc && S.mat === 'print') turnSheet();
   else if (S.doc && !calm.matches) S.ghosts = itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
-  S.doc = doc; S.at = 0; S.sel = null; fit = true; look.zoom = 1;
+  S.doc = doc; S.at = 0; S.sel = null; fit = true; look.zoom = 1; freshInk();
   if (S.mat === 'print') ink(); else weaveIn();
   if (auto && doc.boards.length > 1 && !calm.matches) S.later = setTimeout(play, 1500);
 }
@@ -523,11 +528,16 @@ function watch(list) {
 const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], cream: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
 const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
+/* the first cord you add should show: an ink this poster has not used, that mixes well with what is there */
+function freshInk() {
+  if (S.inked) return; const items = itemsOf(B()), used = new Set(B().cords.filter((c) => !c.neg).map((c) => c.ink)), all = SHEETS[S.doc.sheet].inks.map((_, i) => i).filter((i) => !used.has(i));
+  S.next.ink = all.find((i) => { const it = { c: { ink: i } }; return blendOf([...items, it], it, S.doc.sheet) !== 'source-over'; }) ?? all[0] ?? 0;
+}
 /* the next poster */
 function next() { settle(); stop(); S.p = S.last = (S.p ?? S.last ?? -1) + 1; enter(numbered(S.p)); colours(); commit(); ui(); hint(''); }
 function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
 const thumbs = matchMedia('(pointer: coarse)');
-function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : typed ? (thumbs.matches ? 'share' : 'copy link') : 'shuffle'; app.classList.toggle('typed', typed || app.classList.contains('writing')); }
+function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : 'shuffle'; app.classList.toggle('typed', app.classList.contains('writing')); $('#share').hidden = !typed || app.classList.contains('writing'); $('#share').textContent = thumbs.matches ? 'share' : 'copy link'; $('#made').classList.toggle('gone', typed); }
 function spell(raw) {
   const t = clean(raw), had = S.word || '';
   if (t.trim() === had.trim()) return;
@@ -576,7 +586,7 @@ function drawWall() {
 }
 function onPaper() {
   const [x0, y0, w, h] = leaf(), x1 = x0 + w, y1 = y0 + h, k = 2000 / Math.max(w, h), c = document.createElement('canvas'); c.width = w * k; c.height = h * k; const x = c.getContext('2d');
-  x.fillStyle = SHEETS[S.doc.sheet].paper; x.fillRect(0, 0, c.width, c.height); paintBoard(x, { items: itemsOf(B()), pegs: B().pegs }, { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: c.width / 2, oy: c.height / 2 }, 1, S.doc.sheet, 0); stage.paper(c, w, h);
+  x.fillStyle = SHEETS[S.doc.sheet].paper; x.fillRect(0, 0, c.width, c.height); paintBoard(x, { items: itemsOf(B()), pegs: B().pegs }, { k, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: c.width / 2, oy: c.height / 2 }, 1, S.doc.sheet, { drawn: S.doc.drawn && B() }); stage.paper(c, w, h);
 }
 const aim = (t, ms) => { const a = $('#aim'); clearTimeout(aim.t); a.textContent = t; a.classList.toggle('on', !!t); if (ms) aim.t = setTimeout(() => a.classList.remove('on'), ms); };
 async function hangUp() {
@@ -585,7 +595,7 @@ async function hangUp() {
   app.classList.add('walled'); aim(''); setTimeout(() => { if (S.hanging === w && !S.wall && !$('#aim').textContent) aim('opening the camera'); }, 300); $('meta[name=theme-color]').content = '#08090A'; $('#shutter').focus({ focusVisible: false });
   try { history.pushState({ wall: 1 }, ''); S.stepped = true; } catch { /* a page that may not */ } // the phone's own back closes the camera, not the site
   try { await need3d(); } catch { takeDown(); return hint('no 3d on this device', 4000); }
-  try { await cam; } catch { if (S.hanging === w && !S.wall) aim('no camera. pick a photo of a wall'); return; }
+  try { await cam; } catch { if (S.hanging === w && !S.wall) { w.plain(); begin(w); aim('no camera here, so this is our wall', 5200); } return; }
   if (S.hanging === w && !w.photo) begin(w);
 }
 function begin(w) {
@@ -695,7 +705,7 @@ function tick(t) {
   }
   if (S.wall) { if (S.wall.step(dt) && !S.wall.still) draw(t, dt); geo = false; return; }
   { const want = S.mat === 'print' && B().cords.some((c) => c.part < 1) ? 1 : 0, d = want - (look.make ??= 0); if (d) { look.make = Math.abs(d) < 0.02 || calm.matches ? want : look.make + d * (1 - Math.exp(-dt * (d > 0 ? 14 : 3))); dirty = true; } }
-  { const want = hold || S.key != null || (S.pen && S.tool !== 'pluck') ? 1 : 0; if (look.ring !== want && look.rise < 1) { const d = want - (look.ring ?? 0); look.ring = Math.abs(d) < 0.02 || calm.matches ? want : (look.ring ?? 0) + d * (1 - Math.exp(-dt * 9)); dirty = true; } }
+  { const want = hold || S.key != null || (onSheet() && S.tool !== 'pluck') ? 1 : 0; if (look.ring !== want && look.rise < 1) { const d = want - (look.ring ?? 0); look.ring = Math.abs(d) < 0.02 || calm.matches ? want : (look.ring ?? 0) + d * (1 - Math.exp(-dt * 9)); dirty = true; } }
   // the board leans with the mouse or the phone. When both are still, the picture develops.
   if (look.rise > 0 && !calm.matches && !hold) {
     const free = matchMedia('(hover: none)').matches && !S.tilt, live = t - lastMove < 3200;
@@ -729,7 +739,7 @@ function draw(t, dt) {
     px.setTransform(1, 0, 0, 1, 0, 0); if (drop && S.under) px.drawImage(S.under, 0, 0, W, H); else { px.fillStyle = PAGE.paper; px.fillRect(0, 0, W, H); }
     px.save(); px.fillStyle = SHEETS[S.doc.sheet].paper; if (g < 1) for (const [a, b, c] of [[0.16, 3, 1], [0.15, 34, 13]]) { px.shadowColor = `rgb(20 24 28 / ${a * (1 - g)})`; px.shadowBlur = b * dpr; px.shadowOffsetY = c * dpr; px.fillRect(X, Y + drop, w, h); }
     px.shadowColor = 'transparent'; px.beginPath(); px.rect(X, Y + drop, w, h); px.clip(); px.fill();
-    paintBoard(px, s, kv, dpr, S.doc.sheet, { hot: S.hot, near: hold ? toBoard(...hold.pen) : S.pen && toBoard(...S.pen), show: Math.max(S.tool === 'pluck' ? 0 : 0.5 * look.ring, look.make || 0, s.items.length ? 0 : 0.6), drawn: S.doc.drawn && B() });
+    paintBoard(px, s, kv, dpr, S.doc.sheet, { hot: S.hot, near: hold ? toBoard(...hold.pen) : onSheet() && toBoard(...S.pen), show: Math.max(S.tool === 'pluck' ? 0 : 0.5 * look.ring, look.make || 0, s.items.length ? 0 : 0.6), drawn: S.doc.drawn && B() });
     px.restore();
   }
   guides(s);
@@ -742,7 +752,7 @@ function guides(s) {
   const lines = [], dark = S.mat === 'light', ink = dark ? '#FAFCFD' : SHEETS[S.doc.sheet].ink, paper = dark ? '#08090A' : SHEETS[S.doc.sheet].paper;
   const draw = (pts, shut) => { ox.beginPath(); pts.forEach((p, i) => { if (!p[2]) ox[i && !pts[i - 1][2] ? 'lineTo' : 'moveTo'](p[0], p[1]); }); if (shut && !pts[0][2] && !pts[pts.length - 1][2]) ox.lineTo(pts[0][0], pts[0][1]); };
   const along = (c) => {
-    if (look.rise > 0.5 && stage) { const L = stage.line(stand(c), s.pegs); return L && L.length ? L : null; }
+    if (look.rise > 0.5 && stage) { const L = stage.line(stand(c), s.pegs); return L && L.length ? L : flatLine(c); }
     return flatLine(c);
   };
   const flatLine = (c) => { const it = s.items.find((i) => i.c === c); if (!it || !it.segs.length) return null; const P = []; for (const q of it.segs) { if (q.t === 'A') { const n = Math.max(2, Math.ceil(Math.abs(q.da) / 0.15)); for (let i = 0; i < n; i++) { const a = q.a0 + (q.da * i) / n; P.push([q.x + q.r * Math.cos(a), q.y + q.r * Math.sin(a)]); } } else P.push([q.x0, q.y0], [q.x1, q.y1]); } return P.map(([x, y]) => toScreen(x, y)); };
@@ -838,6 +848,16 @@ function setMat(m) {
     if (S.touched && !S.told && !S.wall) { S.told = true; hint('drag the paper to turn it', 3600); }
   }).catch(() => { clearTimeout(slow); S.mat = 'print'; ui(); colours(); hint(window.AhofStage ? 'no 3d on this device' : 'the 3d didn\u2019t load. try again', 4000); });
 }
+/* another paper: every ink goes to the one there that looks most like it and still shows */
+function repaper(to) {
+  if (to === S.doc.sheet) return;
+  const a = SHEETS[S.doc.sheet], z = SHEETS[to], rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), far = (p, q) => Math.hypot(...rgb(p).map((v, i) => v - rgb(q)[i]));
+  // the inks in use choose first, and no two of them end up the same
+  const map = [], taken = new Set(), used = new Set([...S.doc.boards.flatMap((b) => b.cords.map((c) => c.ink)), S.next.ink]);
+  for (const k of [...used, ...a.inks.keys()]) if (map[k] === undefined) { const ink = a.inks[k]; map[k] = z.inks.reduce((best, q, i) => { const d = far(q, ink === a.ink ? z.ink : ink) + (apart(q, z.paper) < 1.25 ? 900 : 0) + (taken.has(i) ? 400 : 0); return d < best[1] ? [i, d] : best; }, [0, 1e9])[0]; taken.add(map[k]); }
+  for (const b of S.doc.boards) for (const c of b.cords) c.ink = map[c.ink] ?? c.ink;
+  S.next.ink = map[S.next.ink] ?? 0; S.doc.sheet = to;
+}
 /* how far apart two colours read, 1 to 21 */
 const light = (h) => [1, 3, 5].reduce((sum, i, k) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return sum + [0.2126, 0.7152, 0.0722][k] * (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0);
 const apart = (a, b) => { const x = light(a) + 0.05, y = light(b) + 0.05; return x > y ? x / y : y / x; };
@@ -853,7 +873,9 @@ function colours() {
 const target = () => S.sel || S.next;
 function pick(c) { S.sel = c || null; ui(); touch(); }
 function change(o) {
-  const c = target(); S.want = null; Object.assign(c, o); Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
+  const c = target(), was = { ...c }; S.want = null; Object.assign(c, o); if ('w' in o || 'echo' in o) fit = true;
+  if (S.sel && o.neg && !was.neg && !cutsSomething(c, B())) { Object.assign(c, { neg: was.neg, style: was.style }); hint('nothing there to cut', 2600); return ui(); }
+  Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
   ui(); touch(); if (S.sel) { if ('w' in o) later(); else commit(); }
 }
 let timer; const later = (word) => { clearTimeout(timer); timer = setTimeout(commit, 350, word); };
@@ -870,7 +892,8 @@ function ui() {
   $$('#echo button').forEach((b) => press(b, +b.dataset.n === c.echo));
   $$('#papers button').forEach((b) => press(b, b.dataset.sheet === S.doc.sheet));
   $$('#shape button').forEach((b) => press(b, +b.dataset.shape === S.shape));
-  $('#keep').setAttribute('aria-pressed', !!S.doc.drawn);
+  $('#keep').setAttribute('aria-pressed', !!S.doc.drawn); $$('#sizes button').forEach((b, i) => press(b, S.doc.cols === SIZES[i][0] && S.doc.rows === SIZES[i][1]));
+  for (const k of ['cols', 'rows']) { $(`[data-step="${k},1"]`).disabled = S.doc[k] >= 14; $(`[data-step="${k},-1"]`).disabled = S.doc[k] <= 2; }
   $('#w').value = c.w; if (document.activeElement !== $('#r')) $('#r').value = B().r; $('#cols').textContent = S.doc.cols || '·'; $('#rows').textContent = S.doc.rows || '·';
   $('.hist').classList.toggle('none', !past.length && !future.length); $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
   strip();
@@ -878,7 +901,7 @@ function ui() {
 function thumb(cv, b, sheet) {
   const n = cv.width, x = cv.getContext('2d'), items = itemsOf(b); let x1 = -1e9, y1 = -1e9, x0 = 1e9, y0 = 1e9;
   const see = (px, py, r) => { x0 = Math.min(x0, px - r); y0 = Math.min(y0, py - r); x1 = Math.max(x1, px + r); y1 = Math.max(y1, py + r); };
-  for (const { c, segs } of items) for (const s of segs) { const r = c.style === 'solid' ? 0 : c.w / 2; for (const e of [0, c.echo || 0]) if (s.t === 'A') { for (let i = 0; i <= 4; i++) see(s.x + s.r * Math.cos(s.a0 + (s.da * i) / 4) - 11 * e, s.y + s.r * Math.sin(s.a0 + (s.da * i) / 4) + 13 * e, r); } else if (s.t !== 'P') { see(s.x0 - 11 * e, s.y0 + 13 * e, r); see(s.x1 - 11 * e, s.y1 + 13 * e, r); } }
+  for (const { c, segs } of items) for (const s of segs) { const r = c.style === 'solid' ? 0 : c.w / 2; for (const e of [0, c.echo || 0]) if (s.t === 'A') { for (let i = 0; i <= 4; i++) see(s.x + s.r * Math.cos(s.a0 + (s.da * i) / 4) - 15 * e, s.y + s.r * Math.sin(s.a0 + (s.da * i) / 4) + 17 * e, r); } else if (s.t !== 'P') { see(s.x0 - 15 * e, s.y0 + 17 * e, r); see(s.x1 - 15 * e, s.y1 + 17 * e, r); } }
   if (x1 < x0) for (const g of b.pegs) see(g.x, g.y, 30);
   x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = SHEETS[sheet].paper; x.fillRect(0, 0, n, n);
   paintBoard(x, { items, pegs: b.pegs }, { k: (n * 0.8) / Math.max(x1 - x0, y1 - y0), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: n / 2, oy: n / 2 }, 1, sheet, 0);
@@ -894,8 +917,8 @@ function strip() {
     const c = document.createElement('canvas'); c.width = c.height = 92; thumb(c, b, S.doc.sheet); e.append(c); e.onclick = () => turn(i); w.append(e);
   });
   const add = (t, f, l) => { const e = document.createElement('button'); e.className = 't'; if (t === '-') e.innerHTML = '<i class="less"></i>'; else if (t[0] === '+') { e.innerHTML = '<i class="more"></i>'; e.append(t.slice(1)); } else e.textContent = t; e.setAttribute('aria-label', l || t); e.onclick = f; k.append(e); };
-  if (S.doc.boards.length < 12) { const more = $('#addboard').onclick = () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; commit(); hint('change this one, then press play', 4200); }; if (many || (past.length && !small())) add(many ? '+' : '+ board', more, 'add a board'); }
-  if (many) { add('-', () => { settle(); stop(); S.doc.boards.splice(S.at, 1); S.at = Math.max(0, S.at - 1); S.sel = null; commit(); }, 'remove this board'); add(S.play ? 'stop' : 'play', () => (S.play ? stop() : play())); }
+  if (S.doc.boards.length < 12) { const more = $('#addboard').onclick = () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; touch(); commit(); hint('change this one, then press play', 4200); }; if (many || (past.length && !small())) add(many ? '+' : '+ copy', more, 'add a copy of this board'); }
+  if (many) { add('-', () => { settle(); stop(); S.doc.boards.splice(S.at, 1); S.at = Math.max(0, S.at - 1); S.sel = null; touch(); commit(); }, 'remove this board'); add(S.play ? 'stop' : 'play', () => (S.play ? stop() : play())); }
   w.scrollLeft = was; reveal(w.children[S.at]);
   if (focus) [...w.children, ...k.children].find((e) => e.getAttribute('aria-label') === focus || (focus === 'play' && e.textContent === 'stop'))?.focus();
 }
@@ -909,26 +932,29 @@ function setSize(r) {
   for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (!P[i].off && !P[j].off) { const room = Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) - 5, sum = goal[i] + goal[j]; if (sum > room) { goal[i] *= room / sum; goal[j] *= room / sum; } }
   const from = P.map((g) => g.r), n = Math.ceil(Math.max(...P.map((g, i) => Math.abs(goal[i] - g.r))) / 1.5) || 1;
   for (let k = 1; k <= n; k++) { P.forEach((g, i) => (g.r = from[i] + ((goal[i] - from[i]) * k) / n)); for (const c of b.cords) band.solve(c.nodes, true, b.pegs); }
-  b.r = r; touch(); later();
+  b.r = r; fit = true; touch(); later();
 }
 function grow(k, d) {
   settle(); stop(); let { cols, rows } = S.doc; if (!cols) cols = rows = 5;
   if (k === 'cols') cols += d; else rows += d;
-  if (cols < 2 || rows < 2 || (d > 0 && (cols > 14 || rows > 14))) return;
-  regrid(S.doc, cols, rows); S.sel = null; fit = true; commit();
+  if (cols < 2 || rows < 2 || (d > 0 && S.doc[k] >= 14)) return;
+  // a row taken away comes back whole when it is added again
+  const was = encode(S.doc), t = S.cut?.at(-1);
+  if (d > 0 && t && t.k === k && t.now === was) { S.doc = decode(t.was); S.cut.pop(); }
+  else { regrid(S.doc, cols, rows); if (d < 0) (S.cut ||= []).push({ k, was, now: encode(S.doc) }); else S.cut = []; }
+  S.sel = null; fit = true; commit();
 }
 let last_plate = 0;
+/* another drawing on a board of this size */
+const turns = {};
+function resize(k) { settle(); stop(); unsay(); S.p = null; const n = (turns[k] = (turns[k] ?? -1) + 1); enter(sized(k, n)); colours(); commit(); ui(); hint(''); }
 function reweave() {
   if (S.doc.boards.length < 2) return next();
   unsay(); settle(); stop();
-  const b = B(), { cols, rows } = S.doc; if (!cols) return;
-  if (look.zoom > 1) straighten();
-  const old = itemsOf(b).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
-  const n = S.next, solid = n.style === 'solid';
-  const c0 = Math.floor(Math.random() * 5);
-  const area = cols * rows, count = solid ? 3 : Math.max(2, Math.min(6, Math.round(area / 8)));
-  b.cords = weave(b, cols, rows, { n: count, w: n.w, style: n.style, echo: n.echo, bulk: solid ? 0.8 : 0.12, inks: Array.from({ length: count }, (_, i) => (c0 + i) % (S.doc.sheet === 'white' ? 5 : S.doc.sheet === 'black' ? 4 : 5)) });
-  S.ghosts = calm.matches ? [] : old; S.sel = null; weaveIn(); commit(); hint('');
+  const { cols, rows, sheet } = S.doc; if (!cols) return; if (look.zoom > 1) straighten();
+  S.ghosts = calm.matches ? [] : itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
+  S.doc.boards[S.at] = poster({ layout: B().cords[0]?.style === 'solid' ? 'two' : 'loops', seed: Math.floor(Math.random() * 1e6), sheet, size: [cols, rows] }).boards[0];
+  S.sel = null; if (S.mat === 'print') ink(); else weaveIn(); fit = true; commit(); hint('');
 }
 function usePlate(i) {
   last_plate = i; const p = PLATES[i];
@@ -936,8 +962,8 @@ function usePlate(i) {
   Object.assign(S.next, { ink: p.inks[0], w: p.w || 26, style: p.style || 'line', neg: false, echo: p.echo || 0 });
   colours(); commit(); ui(); hint('');
 }
-function clear() { unsay(); settle(); stop(); S.doc.drawn = undefined; if (!S.doc.cols || S.doc.cols > 8) { S.doc = { cols: 5, rows: 7, sheet: S.doc.sheet, boards: [board(5, 7, 40)] }; S.at = 0; fit = true; } S.p = null; S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
-function drop() { if (!S.sel) return; const c = S.sel; settle(); B().cords = B().cords.filter((q) => q !== c); if (c.style !== 'solid' && c.nodes.length) S.ghosts.push({ ...itemsOf({ cords: [c], pegs: B().pegs })[0], part: 1, ghost: true }); S.sel = null; commit(); }
+function clear() { unsay(); settle(); stop(); S.doc.drawn = undefined; if (!S.doc.cols || S.doc.cols > 14 || S.doc.rows > 14) { S.doc = { cols: 5, rows: 7, sheet: S.doc.sheet, boards: [board(5, 7, 40)] }; S.at = 0; fit = true; } S.p = null; S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
+function drop() { if (!S.sel) return; const c = S.sel; settle(); B().cords = B().cords.filter((q) => q !== c); if (!c.neg) B().cords = B().cords.filter((q) => !q.neg || cutsSomething(q, B())); if (c.style !== 'solid' && c.nodes.length) S.ghosts.push({ ...itemsOf({ cords: [c], pegs: B().pegs })[0], part: 1, ghost: true }); S.sel = null; commit(); }
 function shift(end) { if (!S.sel) return; const c = S.sel, L = B().cords.filter((q) => q !== c); if (end) L.push(c); else L.unshift(c); B().cords = L; commit(); }
 const TOLD = {};
 function setTool(t) {
@@ -948,7 +974,11 @@ function setTool(t) {
   if (t === 'pluck') { if (!sound.on) $('#sound').click(); hint('drag across the cords to play', 3600); };
 }
 /* a hand on the board: from here on nothing moves by itself */
-function hands() { if (!S.touched && S.first) hint(''); S.touched = true; clearTimeout(S.later); }
+function hands(board) {
+  if (S.touched) return; if (S.first) hint(''); S.touched = true; clearTimeout(S.later);
+  // stopped half way through the opening: back to the print, unless the hand went for the board that is standing there
+  if (S.show && S.mat !== 'print' && !(board && look.rise > 0.5)) setMat('print');
+}
 
 let hintT; export function hint(t, ms) { const h = $('#hint'); clearTimeout(hintT); if (t) h.textContent = t; h.classList.toggle('on', !!t); if (ms) hintT = setTimeout(() => h.classList.remove('on'), ms); }
 function closePops(back) { for (const [b, p] of [['#save', '#savebox'], ['#help', '#helpbox']]) { if (back && !$(p).hidden) $(b).focus(); $(p).hidden = true; $(b).setAttribute('aria-expanded', false); } app.classList.remove('popped'); }
@@ -956,11 +986,13 @@ function pop(b, p) { const open = $(p).hidden; closePops(); $(p).hidden = !open;
 
 function build() {
   $('#inks').innerHTML = SHEETS.white.inks.map((_, i) => `<button><i></i></button>`).join('');
-  $$('#inks button').forEach((b, i) => (b.onclick = () => change({ ink: i, neg: false })));
+  $$('#inks button').forEach((b, i) => (b.onclick = () => { S.inked = true; change({ ink: i, neg: false }); }));
   $('#papers').innerHTML = Object.entries(SHEETS).map(([k, s]) => `<button data-sheet="${k}" aria-label="${k === 'stone' ? 'grey' : k}" style="--c:${s.paper}"></button>`).join('');
-  $$('#papers button').forEach((b) => (b.onclick = () => { S.doc.sheet = b.dataset.sheet; colours(); commit(); }));
+  $$('#papers button').forEach((b) => (b.onclick = () => { repaper(b.dataset.sheet); colours(); commit(); ui(); }));
   $$('#styles button').forEach((b) => (b.onclick = () => change(b.dataset.style === 'cut' ? { neg: true, style: 'solid' } : { neg: false, style: b.dataset.style })));
-  $('#made').onclick = remake;
+  $('#made').onclick = remake; $('#share').onclick = send;
+  $('#sizes').innerHTML = SIZES.map(([c, r], i) => { const k = Math.min(28 / c, 34 / r, 5.4); return `<button data-k="${i}" aria-label="${c} by ${r} pegs"><svg width="${c * k}" height="${r * k}" viewBox="0 0 ${c} ${r}" aria-hidden="true">${Array.from({ length: c * r }, (_, n) => `<circle cx="${(n % c) + 0.5}" cy="${Math.floor(n / c) + 0.5}" r="${c * r > 60 ? 0.24 : 0.3}"/>`).join('')}</svg></button>`; }).join('');
+  $$('#sizes button').forEach((b) => (b.onclick = () => resize(+b.dataset.k)));
   $$('#echo button').forEach((b) => (b.onclick = () => change({ echo: +b.dataset.n })));
   $$('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
   $$('[data-mat]').forEach((b) => (b.onclick = () => setMat(b.dataset.mat)));
@@ -971,8 +1003,8 @@ function build() {
   $('#undo').onclick = () => step(past, future); $('#redo').onclick = () => step(future, past);
   $('#front').onclick = () => shift(true); $('#back').onclick = () => shift(false); $('#del').onclick = drop;
   $('#clear').onclick = clear;
-  $('#keep').onclick = () => { settle(); S.doc.drawn = S.doc.drawn ? undefined : true; if (S.mat !== 'print') setMat('print'); commit(); ui(); };
-  $('#weave').onclick = () => (app.classList.contains('writing') ? say.blur() : say.value.trim() ? send() : reweave());
+  $('#keep').onclick = () => { settle(); S.doc.drawn = S.doc.drawn ? undefined : true; if (S.doc.drawn && S.mat !== 'print') setMat('print'); commit(); ui(); };
+  $('#weave').onclick = () => (app.classList.contains('writing') ? say.blur() : reweave());
   say.oninput = () => { if (!say.isComposing) { spell(say.value); pill(); } };
   say.onfocus = () => { hint(''); closePops(); if (small()) writing(true); };
   say.onblur = () => { writing(false); if (S.run || S.word) { commit(true); S.run = false; } };
@@ -1095,7 +1127,8 @@ const inked = first && !called, show = first && !asked && !query.has('p') && (ca
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
 if (show && !(inked && calm.matches)) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); if (inked && !calm.matches) later_(10400, () => setMat('print')); }
 else if (want && want !== 'print') later_(inked ? 2200 : 900, () => setMat(want));
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : inked ? small() ? 'every shape is a cord. pull one' : 'every shape is a cord round pegs. pull one' : 'pull a cord round some pegs')); }, inked && show && !calm.matches ? 12200 : 2600);
+S.show = show && inked;
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'pull a cord round some pegs')); }, called ? 2600 : 1100);
 $('details').open = small();
 if (small()) say.placeholder = 'a word';
 window.ahof = { next, remake, S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };

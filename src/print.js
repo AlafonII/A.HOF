@@ -49,7 +49,7 @@ export const railed = (c) => (c.style === 'inline' ? rails(c.w) : c.style === 'f
 export const filled = (c) => c.style === 'solid';
 
 /* swell: the same cord drawn again while its pegs grow, from pins to full size */
-const TURNS = 10, thin = (w) => Math.max(1, w * 0.11);
+const TURNS = 7, thin = (w) => Math.max(1, w * 0.11);
 function swells(nodes, pegs) {
   const out = [];
   for (let i = 0; i < TURNS; i++) { const f = 1 - (i / TURNS) * 0.96, P = pegs.map((g) => ({ ...g, r: g.r * f })), n = nodes.map((q) => ({ ...q, v: null })); solve(n, true, P); out.push(outline(n, true, P, radii(P, n))); }
@@ -112,7 +112,9 @@ export function paintMaking(ctx, items, sheet, px) {
   }
 }
 
-const ECHO = { x: -11, y: 13, fade: 0.52 };
+/* the echo: flat steps from the ink to the paper. Each one only covers what is paler than it, so they never add up to a glow */
+const ECHO = { x: -15, y: 17, fade: 0.52 };
+const step = (color, S, k) => { const a = rgb(S.paper), f = ECHO.fade ** k; return '#' + rgb(color).map((v, i) => Math.round(a[i] + (v - a[i]) * f).toString(16).padStart(2, '0')).join(''); }, flat = (S) => (S.blend === 'screen' ? 'lighten' : S.blend === 'multiply' ? 'darken' : 'source-over');
 
 /* Pale ink has to cover, or it would vanish into the paper. So does black: it only has one black.
    And two inks only print over each other when the third colour is a clean one. Orange on blue
@@ -147,8 +149,8 @@ export function paintArt(ctx, items, sheet, opt = {}) {
     if (!opt.noEcho) for (let k = c.echo; k > 0; k--) {
       ctx.save();
       ctx.translate(ECHO.x * k, ECHO.y * k);
-      ctx.globalAlpha = ECHO.fade ** k;
-      paintCord(ctx, c, segs, color, it.closed !== false, it.part, it.turns, opt.leaf);
+      ctx.globalCompositeOperation = flat(S);
+      paintCord(ctx, c, segs, step(color, S, k), it.closed !== false, it.part, it.turns, opt.leaf);
       ctx.restore();
     }
     ctx.globalAlpha = S.blend === 'source-over' ? 0.94 : 1;
@@ -210,7 +212,7 @@ export function plan(b, sheet, drawn) {
     const { c, segs } = it; if (!segs.length || c.hide || m.has(it)) continue;
     const col = c.neg ? S.paper : inkOf(c, sheet), k = railed(c), holes = holesIn(items, it, m).map((h) => h.segs);
     const one = (o = {}) => { for (const s of it.turns || [segs]) out.push({ segs: s, color: col, mode: c.neg ? 'source-over' : blendOf(items, it, sheet), alpha: 1, dx: 0, dy: 0, off: k && !c.neg ? k.off : [0], holes, ...(filled(c) || c.neg ? { fill: true } : { w: k ? k.w : it.turns ? thin(c.w) : c.w }), ...o }); };
-    if (!c.neg) for (let e = c.echo; e > 0; e--) one({ dx: ECHO.x * e, dy: ECHO.y * e, alpha: ECHO.fade ** e });
+    if (!c.neg) for (let e = c.echo; e > 0; e--) one({ dx: ECHO.x * e, dy: ECHO.y * e, color: step(col, S, e), mode: flat(S) });
     one();
   }
   if (drawn) for (const s of [...drafting(b).map((q) => [q, 0]), ...b.pegs.filter((g) => !g.off).map((g) => [{ t: 'A', x: g.x, y: g.y, r: 2.6, a0: 0, da: TAU, n: {} }, 1])]) out.push({ segs: [s[0]], color: S.ink, mode: 'source-over', alpha: 1, dx: 0, dy: 0, off: [0], holes: [], ...(s[1] ? { fill: true } : { w: 1 }) });

@@ -166,7 +166,7 @@ export function toSVG(b, sheet, box, drawn) {
    ink goes on 3 mm further, for a printer who cuts it. ---- */
 export function toPDF(b, sheet, box, drawn, long = 700) {
   const S = SHEETS[sheet], mm = 72 / 25.4, k = (long * mm) / Math.max(box[2], box[3]), m = 3 * mm, w = box[2] * k, h = box[3] * k, n3 = (v) => +v.toFixed(3);
-  const rgb = (c) => [1, 3, 5].map((i) => n3(parseInt(c.slice(i, i + 2), 16) / 255)).join(' '), states = [], state = (o) => { const q = `/BM /${{ multiply: 'Multiply', screen: 'Screen' }[o.mode] || 'Normal'} /ca ${n3(o.alpha)} /CA ${n3(o.alpha)}`; let i = states.indexOf(q); if (i < 0) i = states.push(q) - 1; return `/G${i} gs`; };
+  const rgb = (c) => [1, 3, 5].map((i) => n3(parseInt(c.slice(i, i + 2), 16) / 255)).join(' '), states = [], state = (o) => { const q = `/BM /${{ multiply: 'Multiply', screen: 'Screen', lighten: 'Lighten', darken: 'Darken' }[o.mode] || 'Normal'} /ca ${n3(o.alpha)} /CA ${n3(o.alpha)}`; let i = states.indexOf(q); if (i < 0) i = states.push(q) - 1; return `/G${i} gs`; };
   const path = (segs, off) => {
     let d = '', first = true; const go = (x, y) => { d += `${n3(x)} ${n3(y)} ${first ? 'm' : 'l'}\n`; first = false; };
     for (const s of segs) if (s.t === 'A') {

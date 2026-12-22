@@ -76,7 +76,8 @@ async function make(kind, o) {
   const b = S.doc.boards[S.at], all = kind === 'gif' || kind === 'video' ? S.doc.boards : [b], E = all.map((q) => o.extent(q));
   o.outer = [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...E.map((e) => e[i]))); const [lx, ly, lw, lh] = o.leaf, area = S.mat === 'print' ? shaped(S.shape ? [lx - lw * 0.09, ly - lh * 0.09, lw * 1.18, lh * 1.18] : o.leaf, S.shape) : shaped(box(o.outer), S.shape);
   if (kind === 'svg') { const said = await give(new Blob([toSVG(b, S.doc.sheet, o.leaf, S.doc.drawn)], { type: 'image/svg+xml' }), 'svg'); return said && S.mat !== 'print' ? 'saved, as flat print' : said; }
-  if (kind === 'pdf') { const t = toPDF(b, S.doc.sheet, o.leaf, S.doc.drawn), said = await give(new Blob([t], { type: 'application/pdf' }), 'pdf'); return said === 'saved' ? 'saved, 50 \u00d7 70 cm' : said; }
+  if (kind === 'pdf') { const t = toPDF(b, S.doc.sheet, o.leaf, S.doc.drawn, Math.abs(lw - lh) < 1 ? 500 : 700), said = await give(new Blob([t], { type: 'application/pdf' }), 'pdf'); [a, z] = [lw, lh].map((v) => Math.round((v / Math.max(lw, lh)) * (Math.abs(lw - lh) < 1 ? 50 : 70)));
+    return said === 'saved' ? `saved, ${a} \u00d7 ${z} cm` : said; }
   // a stage of its own, so the one on screen is left alone
   if (S.mat !== 'print') { await o.need3d(); o.stage = new window.AhofStage(document.createElement('canvas')); }
   try { return await render(kind, o, b, area); } finally { if (o.stage) o.stage.dispose(); }
