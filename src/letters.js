@@ -18,7 +18,7 @@ J ..#/..#/..#/..#/..#/#.#/###
 K #..#/#.#./##../#.../##../#.#./#..#
 L #../#../#../#../#../#../###
 M #...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#
-N #..#/#..#/##.#/####/#.##/#..#/#..#
+N #...#/##..#/##..#/#.#.#/#..##/#..##/#...#
 O ###/#.#/#.#/#.#/#.#/#.#/###
 P ###/#.#/#.#/###/#../#../#..
 Q ###./#.#./#.#./#.#./#.#./#.#./####
@@ -50,7 +50,7 @@ const HIGH = 7;
 const wide = (ch) => (ch === ' ' ? 1 : Math.max(...G[ch].map((r) => r.length)));
 
 /* what can be written: accents are dropped, everything unknown too */
-export const clean = (t) => [...t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/<3|[❤💛💙💚🧡💜🖤🤍]\uFE0F?/gu, '♥')].filter((c) => G[c] || c === ' ').join('').replace(/ +/g, ' ').replace(/^ /, '').slice(0, 18);
+export const clean = (t) => [...t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/<3|[❤💛💙💚🧡💜🖤🤍]\uFE0F?/gu, '♥')].filter((c) => G[c] || c === ' ').join('').replace(/ +/g, ' ').replace(/^ /, '').slice(0, 24);
 
 const made = {};
 /* a letter is worked out once, on a board of its own */

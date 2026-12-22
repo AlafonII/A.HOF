@@ -49,6 +49,11 @@ class Pyramid {
   down() {
     for (let i = 1; i < this.c.length; i++) { const x = this.x[i], s = this.c[i].width; x.globalCompositeOperation = 'copy'; x.drawImage(this.c[i - 1], 0, 0, s, s); }
   }
+  /* nothing reaches the edge of the sheet, or the edge would show */
+  fade(c) {
+    if (!this.mask) { const m = (this.mask = document.createElement('canvas')), x = m.getContext('2d'); m.width = m.height = 64; const d = x.createImageData(64, 64), e = (v) => { const u = Math.min(1, Math.min(v, 63 - v) / 14); return u * u * (3 - 2 * u); }; for (let i = 0; i < 4096; i++) d.data[i * 4 + 3] = 255 * e(i % 64) * e(i >> 6); x.putImageData(d, 0, 0); }
+    const x = c.getContext('2d'); x.globalCompositeOperation = 'destination-in'; x.drawImage(this.mask, 0, 0, c.width, c.height); return c;
+  }
   /* writes level `from` back up to level `to`, leaving the result there */
   up(from, to) {
     for (let i = from - 1; i >= to; i--) { const x = this.x[i], s = this.c[i].width; x.globalCompositeOperation = 'copy'; x.drawImage(this.c[i + 1], 0, 0, s, s); }
@@ -498,10 +503,10 @@ export class Stage {
       for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-11 * e, 13 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.78 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
       m.setTransform(1, 0, 0, 1, 0, 0);
     }
-    py.down(); const near = py.up(3, 1);
+    py.down(); const near = py.fade(py.up(3, 1));
     if (day > 0.01) { m.globalCompositeOperation = 'multiply'; m.globalAlpha = 0.3 * day * this.rise; m.drawImage(near, 0, 0, M, M); }
     if (lit > 0.01) { m.globalCompositeOperation = 'lighter'; m.globalAlpha = 0.34 * lit; m.drawImage(near, 0, 0, M, M); g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.6; g.drawImage(near, 0, 0, 128, 128); }
-    py.down(); const wide = py.up(5, 1);
+    py.down(); const wide = py.fade(py.up(5, 1));
     if (day > 0.01) { m.globalCompositeOperation = 'multiply'; m.globalAlpha = 0.16 * day * this.rise; m.drawImage(wide, 0, 0, M, M); }
     if (lit > 0.01) { m.globalCompositeOperation = 'lighter'; m.globalAlpha = 0.6 * lit; m.drawImage(wide, 0, 0, M, M); g.globalAlpha = 0.6; g.drawImage(wide, 0, 0, 128, 128); }
     this.mapTex.needsUpdate = true; this.glowTex.needsUpdate = true;
@@ -571,7 +576,8 @@ const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i
 
 /* Ink that is black by day burns white at night. */
 const isBlack = (c) => 0.21 * c.r + 0.72 * c.g + 0.07 * c.b < 0.02;
-function lamp(c, lit) { return isBlack(c) ? c.clone().lerp(new Color('#DDE8FF'), lit) : c; }
+/* and white, which is already all the light there is, is turned down so it does not burn out */
+function lamp(c, lit) { if (isBlack(c)) return c.clone().lerp(new Color('#C4D4F5'), lit); const w = Math.min(c.r, c.g, c.b); return w > 0.5 ? c.clone().multiplyScalar(1 - 0.5 * lit * (w - 0.5) * 2) : c; }
 
 const within = (poly, x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if (b > y !== e > y && x < ((d - a) * (y - b)) / (e - b) + a) c = !c; } return c; };
 /* corners only: points along a straight edge make slivers, and slivers let light through */

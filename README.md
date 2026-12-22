@@ -6,10 +6,12 @@ Pull a cord round some pegs. See it as a print, as real cord on wooden pegs, or 
 
 Designed by **AXLN**. Open `index.html`: no server, no install.
 
+- **write** a name. It is woven letter by letter, and `?w=alex` is a link to it.
 - **draw** a cord round the pegs. It pulls tight on exactly the pegs you went round.
 - **move** a cord onto another peg, push a peg, or double click to add or remove one.
 - **pluck** the cords. Every one is a string, and its length is its note.
 - **print, cord, light**: one drawing, three materials.
+- **on a wall** (phones): the camera opens and the drawing hangs on the wall in front of you, as a poster, in cord or lit. Tap to place it, drag, pinch, twist, take the picture. Nothing leaves the phone.
 - **+ board** makes a copy. Change it, press play, and one becomes the other.
 - **save** a picture, a vector, a gif, a video, a link, or a file to edit later.
 
@@ -22,7 +24,10 @@ Press `?` for the keys. Everything can also be drawn with the keyboard: arrows w
 | `src/band.js` | the taut band: which pegs, which side, how far round |
 | `src/compose.js` | papers, inks, the weave, the drawings to start with |
 | `src/print.js` | flat ink on canvas, with exact arcs |
+| `src/letters.js` | the alphabet: every letter is a set of pegs |
 | `src/stage3d.js` | the same bands as cord and as neon (three.js, loaded only when asked for) |
+| `src/lens.js` | the camera: glow, film, and a picture that sharpens while nothing moves |
+| `src/wall.js` | which way the phone looks, and where the drawing hangs |
 | `src/doc.js` | saving, links, SVG, morphs, files from the old version |
 | `src/sound.js`, `src/export.js`, `src/main.js` | the strings, the saving, the interface |
 
@@ -33,6 +38,6 @@ npm test        # 4,600 checks on the wrapping
 npm run ship -- ../PORTFOLIO_ASCII/public/ahof   # puts it on the site
 ```
 
-Add `?embed` to show only the drawing inside another page, `?plate=red` to open a given one, `?mat=light` to open in a given material.
+Add `?embed` to show only the drawing inside another page, `?plate=red` to open a given one, `?mat=light` to open in a given material. The camera needs https, and a host that allows it (`Permissions-Policy: camera=(self)`).
 
 The first version is kept in `classic/`. Files saved there open here.
