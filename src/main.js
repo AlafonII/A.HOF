@@ -646,7 +646,7 @@ export function scene(t = performance.now()) {
   if (m) return { items: m.items, pegs: m.pegs, moving: true };
   const items = itemsOf(B());
   for (const i of items) { i.part = i.c.part; i.amp = ampOf(i.c); i.picked = i.c === S.sel; }
-  if (S.mat === 'light' && look.rise > 0) items.forEach((i, n) => { i.on = i.c.closed === false || i.c.busy ? 0.5 : i.c.lit0 ? spark(t - i.c.lit0) : spark(t - go.lit.t0 - 260 - n * beat(items.length)); });
+  if (S.mat === 'light' && look.rise > 0) items.forEach((i, n) => { i.on = i.c.closed === false || i.c.busy ? 0.5 : spark(t - Math.max(i.c.lit0 || 0, go.lit.t0 + 260 + n * beat(items.length))); });
   return { items: [...S.ghosts, ...items], pegs: B().pegs };
 }
 
