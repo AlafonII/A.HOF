@@ -17,7 +17,14 @@ export function toggle() {
     out.connect(comp); out.connect(room); room.connect(wet); wet.connect(comp); comp.connect(ac.destination);
   }
   if (ac) ac[on ? 'resume' : 'suspend']();
+  if (on) ready();
   return on;
+}
+
+/* the notes are made while nobody is playing, so the first one is on time */
+function ready(i = 0) {
+  const later = window.requestIdleCallback || ((f) => setTimeout(f, 30));
+  if (i < NOTES.length * 3) later(() => { voice(['print', 'cord', 'light'][Math.floor(i / NOTES.length)], NOTES[i % NOTES.length]); ready(i + 1); });
 }
 
 function voice(kind, note) {

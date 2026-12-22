@@ -17,7 +17,7 @@ const small = () => innerWidth < 900 || innerHeight < 520;
 
 /* ---- state ---- */
 const S = {
-  doc: null, at: 0, mat: 'print', tool: 'draw', sel: null,
+  doc: null, rings: [], at: 0, mat: 'print', tool: 'draw', sel: null,
   next: { ink: 0, w: 26, style: 'line', neg: false, echo: 0 },
   live: null, ghosts: [], tasks: [], hot: new Set(), play: null, tempo: 1, shape: 0, path: [], key: null, touched: false, later: null,
 };
@@ -28,12 +28,12 @@ let stage = null, stageLoading = null, dpr = 1, dirty = true, geo = true, fit = 
 
 /* ---- undo: every step is the drawing itself, as text ---- */
 let past = [], future = [], now = '';
-function commit() {
-  clearTimeout(timer);
+function commit(word) {
+  clearTimeout(timer); const same = word === true && S.run; S.run = word === true;
   const t = encode(S.doc);
   if (t === now) return;
   mine();
-  if (now) past.push([now, S.at]);
+  if (now && !same) past.push([now, S.at]); // a word being typed is one step
   if (past.length > 200) past.shift();
   future = []; now = t; keep(); ui(); touch();
 }
@@ -45,8 +45,14 @@ function step(from, to) {
   settle(); stop(); commit();
   if (!from.length) return;
   mine(); const [t, at] = from.pop(); to.push([now, at]);
-  unsay(); now = t; S.doc = decode(t); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null;
-  fit = true; keep(); ui(); touch();
+  const was = S.at, old = B(); unsay(); now = t; S.doc = decode(t); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null;
+  if (was === S.at && !calm.matches) {
+    // what goes unravels, what comes weaves itself
+    const id = (c) => JSON.stringify(c.nodes.map((n) => [n.p, n.d])), had = new Set(old.cords.map(id)), has = new Set(B().cords.map(id));
+    S.ghosts = itemsOf(old).filter((i) => i.segs.length && i.c.style !== 'solid' && !has.has(id(i.c))).map((i) => ({ ...i, part: 1, ghost: true }));
+    const back = B().cords.filter((c) => !had.has(id(c))); if (back.length) weaveIn(back, 0, 420, 60);
+  }
+  S.soft = fit = true; keep(); ui(); touch();
 }
 const touch = () => { dirty = geo = true; };
 
@@ -93,14 +99,14 @@ function frameView() {
 /* pinch, wheel and two-finger pan sit on top of the fitted view */
 function zoomed() {
   const b = view.base; if (!b) return;
-  look.zoom = Math.max(1, Math.min(4, look.zoom)); if (look.zoom === 1) look.dx = look.dy = 0; $('#fit').hidden = look.zoom < 1.02;
-  const lim = (look.zoom - 1) * 0.6; look.dx = Math.max(-view.w * lim, Math.min(view.w * lim, look.dx)); look.dy = Math.max(-view.h * lim, Math.min(view.h * lim, look.dy));
+  look.zoom = Math.max(0.9, Math.min(4, look.zoom)); if (look.zoom <= 1) look.dx = look.dy = 0; $('#fit').hidden = look.zoom < 1.02;
+  const lim = Math.max(0, look.zoom - 1) * 0.6; look.dx = Math.max(-view.w * lim, Math.min(view.w * lim, look.dx)); look.dy = Math.max(-view.h * lim, Math.min(view.h * lim, look.dy));
   view.k = b.k * look.zoom; const [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2;
   view.ox = mx + (b.ox - mx) * look.zoom + look.dx; view.oy = my + (b.oy - my) * look.zoom + look.dy; dirty = true;
 }
 function zoomAt(f, x, y) {
   homing++;
-  const z = Math.max(1, Math.min(4, look.zoom * f)), g = z / look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2;
+  const z = Math.max(pinch ? 0.9 : 1, Math.min(4, look.zoom * f)), g = z / look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2;
   look.dx = (x - mx) * (1 - g) + look.dx * g; look.dy = (y - my) * (1 - g) + look.dy * g; look.zoom = z; zoomed();
 }
 /* the board with its cords and echoes: what has to fit */
@@ -161,10 +167,15 @@ function vibrate(dt) {
   }
   return any;
 }
+function tapString(p, slop) {
+  const hit = cordAt(p, slop); if (!hit || !hit.n) return;
+  const s = band.outline(hit.c.nodes, true, B().pegs).filter((q) => q.t === 'L' && q.L > 14).sort((a, b) => (b.n === hit.n) - (a.n === hit.n) || b.L - a.L)[0]; if (!s) return;
+  kick(s.n, s.L, 11, 0.5, 1); sound.pluck(s.L, 0.55, pan(p.x), S.mat); touch();
+}
 const ampOf = (c) => { let a = 0; for (const n of c.nodes) if (n.v) a = Math.max(a, Math.hypot(n.v.x, n.v.u)); return a; };
 
 /* the pointer went from p to q: whatever it crossed, it plucks */
-function strum(p, q, t, gentle) {
+function strum(p, q, t, gentle, speed) {
   const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
   if (!(d >= (gentle ? 7 : 0.5) && d < 600)) return;
   for (const c of B().cords) {
@@ -176,7 +187,7 @@ function strum(p, q, t, gentle) {
       const u = ((s.x0 - p.x) * ey - (s.y0 - p.y) * ex) / D, v = ((s.x0 - p.x) * dy - (s.y0 - p.y) * dx) / D;
       if (u < 0 || u > 1 || v < 0.02 || v > 0.98) continue;
       s.n.hit = t;
-      const force = Math.min(1, d / 46), side = Math.sign(-Math.sin(s.th) * dx + Math.cos(s.th) * dy) || 1;
+      const force = speed === undefined ? Math.min(1, d / 46) : 0.2 + 0.8 * Math.min(1, speed / 1.5), side = Math.sign(-Math.sin(s.th) * dx + Math.cos(s.th) * dy) || 1;
       kick(s.n, s.L, (4 + force * 15) * (gentle ? 0.35 : 1), v, side);
       sound.pluck(s.L, force * (gentle ? 0.5 : 1), pan(q.x), S.mat);
     }
@@ -221,8 +232,8 @@ function letGo(c, done, path) {
     // it went round nothing: hold on to the pegs it started and ended at
     if (!c.nodes.length && path && Math.max(...path.map((p) => Math.hypot(p.x - path[0].x, p.y - path[0].y))) > 60) rescue(c, path, pegs);
     if (c.neg && c.nodes.length && !cutsSomething(c, b)) { c.nodes = []; hint('nothing there to cut', 2600); }
-    if (!c.nodes.length) b.cords = b.cords.filter((q) => q !== c);
-    else ring(c, 17, 0.7);
+    if (!c.nodes.length) { b.cords = b.cords.filter((q) => q !== c); if (path && !c.neg) hint('go round a peg', 2600); }
+    else { ring(c, 17, 0.7); if (path) c.lit0 = performance.now(); }
     done && done();
     return false;
   });
@@ -247,8 +258,8 @@ const trace = (P, segs) => { segs.forEach((s) => { if (s.t === 'A') P.arc(s.x, s
 /* finish anything still moving, at once */
 function settle() {
   if (S.live) { const c = S.live; S.live = null; if (c.closed === false) B().cords = B().cords.filter((q) => q !== c); }
-  for (let g = 0; S.tasks.length && g < 5000; g++) { const run = S.tasks; S.tasks = []; const keepers = run.filter((t) => t()); S.tasks = [...keepers, ...S.tasks]; }
-  S.ghosts = [];
+  S.rush = true; for (let g = 0; S.tasks.length && g < 5000; g++) { const run = S.tasks; S.tasks = []; const keepers = run.filter((t) => t()); S.tasks = [...keepers, ...S.tasks]; }
+  S.rush = false; S.ghosts = [];
   for (const b of S.doc.boards) for (const c of b.cords) c.part = undefined;
 }
 
@@ -263,14 +274,15 @@ const paperHit = (p) => { const [x0, y0, x1, y1] = bounds(), m = 92; return p.x 
 pc.addEventListener('pointerdown', (e) => {
   if (e.button > 0 && e.button !== 2) return;
   if (e.pointerType === 'touch' && (e.width > 48 || e.height > 48)) return; // a palm, not a finger
-  if (hold && hold.far && performance.now() - hold.t > 150 && hold.kind !== 'orbit') return; // a stroke under way is left alone
+  // a stroke under way is left alone, unless it has barely begun: then this is a pinch
+  if (hold && hold.far && hold.kind !== 'orbit' && !(hold.run < 24 && !S.hot.size && performance.now() - hold.t < 350)) return;
   closePops(); hands(); homing++; S.key = null; S.path = [];
   fingers.set(e.pointerId, [e.clientX, e.clientY]);
   if (fingers.size > 1) { cancel(); pinch = fingers.size === 2 ? spread() : null; return; }
   stop();
   const p = at(e); prev = p; lastMove = performance.now();
   try { pc.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
-  hold = { z: ((stage && stage.top) || 0) * 0.55, id: e.pointerId, p, x: e.clientX, y: e.clientY, far: false, t: performance.now(), b: B() };
+  hold = { z: ((stage && stage.top) || 0) * 0.55, id: e.pointerId, p, x: e.clientX, y: e.clientY, far: false, run: 0, touch: e.pointerType === 'touch', pen: [e.clientX, e.clientY], t: performance.now(), b: B() };
   if (e.button === 2 || (look.rise > 0.5 && S.tool !== 'pluck' && paperHit(p))) { hold.kind = 'orbit'; if (S.tool === 'move') pick(null); return; }
   if (S.tool === 'draw') {
     settle(); hold.path = [p]; if (S.sel) pick(null);
@@ -306,10 +318,11 @@ pc.addEventListener('pointermove', (e) => {
     dirty = true; return;
   }
   if (e.pointerId !== hold.id) return;
-  if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 5) hold.far = true;
+  hold.run = Math.max(hold.run, Math.hypot(e.clientX - hold.x, e.clientY - hold.y)); hold.pen = [e.clientX, e.clientY];
+  if (!hold.far && hold.run > 5) { hold.far = true; hold.t1 = performance.now(); }
   const list = e.getCoalescedEvents ? e.getCoalescedEvents() : []; if (!list.length) list.push(e);
   if (hold.kind === 'orbit') {
-    if (look.rise > 0.5) turnBy(e.clientX - prev.sx, e.clientY - prev.sy); else if (look.zoom > 1) { look.dx += e.clientX - prev.sx; look.dy += e.clientY - prev.sy; zoomed(); }
+    if (look.rise > 0.5) { turnBy(e.clientX - prev.sx, e.clientY - prev.sy); const gone = Math.max(4, e.timeStamp - (hold.at || e.timeStamp - 16)), f = Math.min(1, gone / 50); hold.at = e.timeStamp; hold.v = [(e.clientX - prev.sx) / gone, (e.clientY - prev.sy) / gone].map((v, i) => (hold.v ? hold.v[i] : v) * (1 - f) + v * f); } else if (look.zoom > 1) { look.dx += e.clientX - prev.sx; look.dy += e.clientY - prev.sy; zoomed(); }
     prev = { sx: e.clientX, sy: e.clientY }; dirty = true; return;
   }
   for (const q of list) {
@@ -317,23 +330,39 @@ pc.addEventListener('pointermove', (e) => {
     if (hold.kind === 'draw' && hold.far) {
       const c = hold.c; if (!B().cords.includes(c)) { B().cords.push(c); hint(''); }
       hold.path.push(p); const n = c.nodes.length; band.moveFree(c.nodes, false, hold.end, p.x, p.y, B().pegs);
-      if (c.nodes.length > n) { sound.pluck(90, 0.12, pan(p.x), 'print'); if (e.pointerType === 'touch' && navigator.vibrate) navigator.vibrate(6); }
-      const hot = new Set(c.nodes.filter((k) => k.p >= 0).map((k) => k.p));
-      if (e.pointerType === 'touch' && hot.size > S.hot.size) navigator.vibrate?.(8); // a tick for every peg it catches
+      const hot = new Set(c.nodes.filter((k) => k.p >= 0).map((k) => k.p)), P = B().pegs, t = performance.now();
+      // every peg it catches answers: a ring, a tick, and the note of the span it just made
+      for (const i of hot) if (!S.hot.has(i)) { S.rings.push({ g: P[i], t }); if (hold.touch) navigator.vibrate?.(8); const g = hold.last ?? P[i]; sound.pluck(Math.max(60, Math.hypot(g.x - P[i].x, g.y - P[i].y)), c.nodes.length > n ? 0.3 : 0.15, pan(p.x), S.mat); hold.last = P[i]; }
       S.hot = hot; touch();
     } else if (hold.kind === 'peg' && hold.far) { movePeg(hold.g, p.x + hold.dx, p.y + hold.dy); touch(); }
     else if (hold.kind === 'cord' && hold.far) {
       if (!hold.f) grab(p);
       if (hold.f) { band.moveFree(hold.hit.c.nodes, true, hold.f, p.x, p.y, B().pegs); touch(); }
-    } else if (hold.kind === 'pluck') strum(prev, p, performance.now());
+    } else if (hold.kind === 'pluck') { const gap = Math.max(1, q.timeStamp - (hold.at ?? q.timeStamp - 8)), v = Math.hypot(p.sx - prev.sx, p.sy - prev.sy) / gap, f = 1 - Math.exp(-gap / 30); hold.at = q.timeStamp; hold.speed = (hold.speed ?? v) * (1 - f) + v * f; strum(prev, p, performance.now(), false, hold.speed); }
     prev = p;
   }
 });
 
-function turnBy(dx, dy) { look.spin = Math.max(-1.1, Math.min(1.1, look.spin + dx * 0.004)); look.lean = Math.max(-0.5, Math.min(0.5, look.lean - dy * 0.003)); dirty = true; }
+/* past the end it gives a little, and comes back when let go */
+const TURN = { spin: 1.1, lean: 0.5 };
+function turnBy(dx, dy) { for (const [k, d] of [['spin', dx * 0.004], ['lean', -dy * 0.003]]) { const out = Math.abs(look[k]) > TURN[k] && Math.sign(d) === Math.sign(look[k]); look[k] += d * (out ? 0.3 : 1); } dirty = true; }
+/* let go while turning: it carries on a little, like a thing with weight */
+function coast([vx, vy] = [0, 0]) {
+  const id = ++homing, v = { spin: Math.max(-3, Math.min(3, vx * 4)), lean: Math.max(-2, Math.min(2, -vy * 3)) };
+  S.tasks.push((dt = 0.016) => {
+    if (id !== homing || S.rush) { for (const k in TURN) look[k] = Math.max(-TURN[k], Math.min(TURN[k], look[k])); return false; }
+    let more = false;
+    for (const k in TURN) {
+      const lim = Math.max(-TURN[k], Math.min(TURN[k], look[k])), out = look[k] - lim; if (!calm.matches) look[k] += v[k] * dt; v[k] *= Math.exp(-dt / (out ? 0.05 : 0.26));
+      if (out) look[k] -= out * (1 - Math.exp(-dt * 12)); if (calm.matches && out) look[k] = lim;
+      if (Math.abs(v[k]) > 0.02 || Math.abs(out) > 0.002) more = true; else look[k] = out ? lim : look[k];
+    }
+    dirty = true; return more;
+  });
+}
 /* back to the view it started with */
 let homing = 0;
-function straighten() { const a = { ...look }, t0 = performance.now(), id = ++homing; S.tasks.push(() => { if (id !== homing) return false; const u = calm.matches ? 1 : Math.min(1, (performance.now() - t0) / 420), e = 1 - (1 - u) ** 3; for (const k of ['spin', 'lean', 'dx', 'dy']) look[k] = a[k] * (1 - e); look.zoom = 1 + (a.zoom - 1) * (1 - e); zoomed(); return u < 1; }); }
+function straighten(zoom) { const a = { ...look }, t0 = performance.now(), id = ++homing; S.tasks.push(() => { if (id !== homing) return false; const u = calm.matches ? 1 : Math.min(1, (performance.now() - t0) / 420), e = 1 - (1 - u) ** 3; for (const k of zoom === true ? ['dx', 'dy'] : ['spin', 'lean', 'dx', 'dy']) look[k] = a[k] * (1 - e); look.zoom = 1 + (a.zoom - 1) * (1 - e); zoomed(); return u < 1; }); }
 
 function grab(p) {
   const { c, n, on, f } = hold.hit; if (!n || c.busy) { hold.hit.n = null; return; }
@@ -365,12 +394,15 @@ function movePeg(i, x, y) {
   }
 }
 
+function lift(e) { fingers.delete(e.pointerId); if (fingers.size < 2) { if (pinch && look.zoom < 1) straighten(true); pinch = null; } }
 function release(e) {
-  fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null;
+  lift(e);
   if (!hold || e.pointerId !== hold.id) return;
   const h = hold; hold = null; app.classList.remove('held'); S.hot = new Set();
   if (!h.far && e.type === 'pointerup') { const t = performance.now(); if (t - tap < 320 && (h.kind === 'orbit' || (paperHit(h.p) && look.zoom > 1))) straighten(); tap = t; }
   if (S.want) { const m = S.want; S.want = null; setMat(m); }
+  if (h.kind === 'orbit' && h.far && look.rise > 0.5) coast(performance.now() - lastMove < 90 ? h.v : undefined);
+  if (h.kind === 'pluck' && !h.far && e.type === 'pointerup') tapString(h.p, 14 / view.k);
   if (h.kind === 'draw') {
     const c = h.c; S.live = null;
     if (!h.far) { const hit = cordAt(h.p, 6 / view.k); pick(hit && hit.c); if (hit) ring(hit.c, 6, 0.4); touch(); return; }
@@ -400,7 +432,8 @@ function cancel() {
   touch();
 }
 pc.addEventListener('pointerup', release);
-pc.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; if (hold && e.pointerId === hold.id) cancel(); });
+// the phone took the touch away: what was already round a peg counts
+pc.addEventListener('pointercancel', (e) => { if (hold && e.pointerId === hold.id && hold.far && (hold.kind !== 'draw' || S.hot.size)) return release(e); lift(e); if (hold && e.pointerId === hold.id) cancel(); });
 pc.addEventListener('pointerleave', () => { if (!hold) prev = null; });
 pc.addEventListener('pointerleave', () => { S.pen = null; dirty = true; });
 pc.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -448,19 +481,18 @@ function enter(doc, auto) {
   weaveIn();
   if (auto && doc.boards.length > 1 && !calm.matches) S.later = setTimeout(play, 1500);
 }
-function weaveIn(list = B().cords, wait = 120) {
+function weaveIn(list = B().cords, wait = 120, each = Math.min(1150, 600 + list.length * 90), gap = 190) {
   if (calm.matches) return touch();
-  const t0 = performance.now(), each = Math.min(1150, 600 + list.length * 90), gap = 190;
-  list.forEach((c) => (c.part = 0));
+  const t0 = performance.now() + wait; list.forEach((c, i) => { c.part = 0; c.born = t0 + i * gap; c.each = each; });
   S.tasks.push(() => {
-    const t = performance.now() - t0; let more = false;
-    list.forEach((c, i) => {
-      if (c.part === undefined) return;
-      const u = Math.min(1, Math.max(0, (t - wait - i * gap) / each)), was = c.part;
+    const t = performance.now(); let more = false;
+    for (const c of list) {
+      if (c.part === undefined) continue;
+      const u = Math.min(1, Math.max(0, (t - c.born) / c.each)), was = c.part;
       c.part = u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
       if (u >= 1) { c.part = undefined; if (was < 1) ring(c, 12, 0.6); } else more = true;
-    });
-    touch(); return more;
+    }
+    touch(); return more && !S.rush;
   });
 }
 
@@ -474,12 +506,16 @@ function pill() { const typed = !!say.value.trim(); $('#weave').textContent = ap
 function spell(raw) {
   const t = clean(raw), had = S.word || '';
   if (t.trim() === had.trim()) return;
+  // letters still weaving go on from where they are, wherever they land
+  const young = new Map(), nth = {}, name = (c) => c.at + '.' + (nth[c.at] = (nth[c.at] ?? -1) + 1);
+  for (const c of B().cords) { const k = name(c); if (c.part !== undefined) young.set(k, c.born); } for (const k in nth) delete nth[k];
   hands(); settle(); stop(); if (S.sel) pick(null);
   if (!S.before) S.before = encode(S.doc);
-  if (!t.trim()) { S.doc = decode(S.before); S.at = Math.min(S.at, S.doc.boards.length - 1); S.word = null; S.soft = fit = true; later(); touch(); return; }
+  if (!t.trim()) { S.doc = decode(S.before); S.at = Math.min(S.at, S.doc.boards.length - 1); S.word = null; S.soft = fit = true; later(true); touch(); return; }
   const A = [...had].filter((c) => c !== ' '), Z = [...t].filter((c) => c !== ' '); let same = 0; while (same < A.length && A[same] === Z[same]) same++;
   S.ghosts = []; S.doc = wordDoc(t, S.doc.sheet); S.at = 0; S.word = t; S.lines = lines(t, free()).join('/'); S.code = encode(S.doc); S.soft = fit = true;
-  weaveIn(B().cords.filter((c) => c.at >= same), 0); later(); touch();
+  const on = [], next = []; for (const c of B().cords) { const t0 = young.get(name(c)); if (c.at >= same) next.push(c); else if (t0 !== undefined) on.push([c, t0]); }
+  weaveIn(next, 0, 480, 70); if (on.length && !calm.matches) { weaveIn(on.map((q) => q[0]), 0, 480, 0); for (const [c, t0] of on) c.born = t0; } later(true); touch();
 }
 /* a link anyone can read: ?w=alex. A drawing that was changed since travels whole. */
 function linkTo() {
@@ -494,7 +530,7 @@ async function send() {
 function writing(on) {
   if (on === app.classList.contains('writing')) return;
   app.classList.toggle('writing', on); pill(); S.soft = fit = true; dirty = true;
-  if (!on) { clearTimeout(timer); commit(); relay(); if (S.word && !S.shown && matchMedia('(pointer: coarse)').matches) { S.shown = true; hint('now hang it on your wall', 6000); } }
+  if (!on) { commit(true); relay(); if (S.word && !S.shown && matchMedia('(pointer: coarse)').matches) { S.shown = true; hint('now hang it on your wall', 6000); } }
 }
 /* the free space changed shape: break the lines again */
 function relay() {
@@ -519,7 +555,7 @@ const aim = (t, ms) => { const a = $('#aim'); clearTimeout(aim.t); a.textContent
 async function hangUp() {
   if (S.wall || S.hanging) return; hands(); settle(); stop(); pick(null); closePops(); hint('');
   const w = (S.hanging = new Wall({ size: () => { const [a, b, c, d] = extent(), m = S.mat === 'print' ? 130 : 0; return [c - a + m, d - b + m]; } })), cam = w.open(); // asked for right away: a phone only listens to a tap
-  app.classList.add('walled'); aim(''); $('meta[name=theme-color]').content = '#08090A'; $('#shutter').focus({ focusVisible: false });
+  app.classList.add('walled'); aim(''); setTimeout(() => { if (S.hanging === w && !S.wall && !$('#aim').textContent) aim('opening the camera'); }, 300); $('meta[name=theme-color]').content = '#08090A'; $('#shutter').focus({ focusVisible: false });
   try { history.pushState({ wall: 1 }, ''); S.stepped = true; } catch { /* a page that may not */ } // the phone's own back closes the camera, not the site
   try { await need3d(); } catch { takeDown(); return hint('no 3d on this device', 4000); }
   try { await cam; } catch { if (S.hanging === w && !S.wall) aim('no camera. pick a photo of a wall'); return; }
@@ -538,10 +574,10 @@ function takeDown() {
 async function snap() {
   const w = S.wall, el = $('#wall'); if (!w) return $('#wallfile').click();
   if (S.shot) { const b = S.shot; S.shot = null; $('#shutter').classList.remove('share'); aim(''); return void give(b, 'jpg'); }
-  if (w.still) return; w.still = true; el.classList.add('snap');
+  if (w.still) return; w.still = true; el.classList.add('snap'); navigator.vibrate?.(12); setTimeout(() => el.classList.remove('snap'), 70);
   try {
     await new Promise((ok) => setTimeout(ok, 60)); const t0 = performance.now(); draw(t0, 0); stage.lens.n = 0;
-    for (let i = 0; i < 64 && (i < 16 || performance.now() - t0 < 1600); i++) { stage.develop(64); if (i % 4 === 3) { await new Promise((ok) => requestAnimationFrame(ok)); if (S.wall !== w) return; } }
+    for (let i = 0; i < 64 && (i < 16 || performance.now() - t0 < 1600); i++) { stage.develop(64); if (i % 4 === 3) { await new Promise((ok) => requestAnimationFrame(ok)); if (S.wall !== w) return; stage.lens.show(look.lit); } }
     stage.lens.show(look.lit); const blob = await new Promise((ok) => sc.toBlob(ok, 'image/jpeg', 0.94)); if (S.wall !== w || !blob) return;
     el.classList.remove('snap'); const said = await give(blob, 'jpg');
     if (said === 'again') { S.shot = blob; $('#shutter').classList.add('share'); aim('tap again to share it'); } else if (said) aim(said, 2000);
@@ -599,7 +635,7 @@ if (matchMedia('(pointer: coarse)').matches) addEventListener('deviceorientation
 let last = performance.now(), slow = 0;
 const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const go = { rise: { a: 0, b: 0, t0: 0, d: 1 }, lit: { a: 0, b: 0, t0: 0, d: 1 } };
-const aimAt = (k, b, d) => { go[k] = { a: look[k], b, t0: performance.now(), d: calm.matches ? 1 : d }; };
+const aimAt = (k, b, d, out) => { go[k] = { a: look[k], b, t0: performance.now(), d: calm.matches ? 1 : d, out }; };
 
 /* tubes catch one after the other: nothing, a flash, a stutter, then it holds */
 const beat = (n) => Math.min(230, 1400 / n);
@@ -610,7 +646,7 @@ export function scene(t = performance.now()) {
   if (m) return { items: m.items, pegs: m.pegs, moving: true };
   const items = itemsOf(B());
   for (const i of items) { i.part = i.c.part; i.amp = ampOf(i.c); i.picked = i.c === S.sel; }
-  if (S.mat === 'light' && look.rise > 0) items.forEach((i, n) => { i.on = spark(t - go.lit.t0 - 260 - n * beat(items.length)); });
+  if (S.mat === 'light' && look.rise > 0) items.forEach((i, n) => { i.on = i.c.closed === false || i.c.busy ? 0.5 : i.c.lit0 ? spark(t - i.c.lit0) : spark(t - go.lit.t0 - 260 - n * beat(items.length)); });
   return { items: [...S.ghosts, ...items], pegs: B().pegs };
 }
 
@@ -622,12 +658,12 @@ function tick(t) {
   if (S.tasks.length) { const run = S.tasks; S.tasks = []; const more = run.filter((f) => f(dt)); S.tasks = [...more, ...S.tasks]; }
   if (S.ghosts.length) { for (const g of S.ghosts) g.part = Math.max(0, g.part - dt * 3.4); S.ghosts = S.ghosts.filter((g) => g.part > 0.01); touch(); }
   if (vibrate(dt)) touch();
-  if (S.play || (S.mat === 'light' && look.rise > 0 && t - go.lit.t0 < 2600)) touch();
+  if (S.play || (S.mat === 'light' && look.rise > 0 && (t - go.lit.t0 < 2600 || B().cords.some((c) => c.lit0 && t - c.lit0 < 680)))) touch();
   if (stage && look.rise > 0 && stage.max !== undefined && stage.tall !== stage.max) { const d = stage.max - (stage.tall ?? stage.max); stage.tall = Math.abs(d) < 0.4 || calm.matches ? stage.max : stage.max - d * Math.exp(-dt * 11); touch(); }
   for (const k of ['rise', 'lit']) {
     const g = go[k]; if (look[k] === g.b) continue;
     const u = Math.min(1, Math.max(0, (t - g.t0) / g.d));
-    const v = g.a + (g.b - g.a) * ease(u);
+    const v = g.a + (g.b - g.a) * (g.out ? 1 - (1 - u) ** 3 : ease(u));
     look[k] = u >= 1 ? g.b : v; touch();
   }
   if (S.wall) { if (S.wall.step(dt) && !S.wall.still) draw(t, dt); geo = false; return; }
@@ -640,14 +676,14 @@ function tick(t) {
     if (Math.abs(ex) + Math.abs(ey) > 0.006) { look.px += ex * f; look.py += ey * f; dirty = true; }
   }
   if (!dirty) { if (stage && look.rise === 1 && !hold && !S.play && slow < 5) { if (stage.develop(72)) slow = dt >= 0.05 ? slow + 1 : 0; } return; } // a phone that struggles is left alone
-  draw(t, dt); dirty = !!(cam && cam.going && look.rise > 0); geo = false;
+  again = false; draw(t, dt); dirty = again || !!(cam && cam.going && look.rise > 0); geo = false;
 }
 
 function draw(t, dt) {
   if (S.wall) return drawWall(t);
   const s = scene(t), flat = 1 - Math.min(1, Math.max(0, (look.rise - 0.02) / 0.2));
   if (stage && look.rise > 0) {
-    const up = look.rise, w = Math.max(0, (up - 0.15) / 0.85), tall = small() && view.h > view.w, held = S.tilt ? 1 : 0, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
+    const up = look.rise, w = Math.max(0, (up - 0.02) / 0.98), tall = small() && view.h > view.w, held = S.tilt ? 1 : 0, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
     if (geo) stage.stack(s.items.filter((i) => !i.c.hide && i.segs.length), s.pegs);
     const q = glide([base[0] + look.lean, base[1] + look.spin], dt), z = look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2, mix = (a, b) => a + (b - a) * w;
     stage.tilt = [w * (base[0] + look.lean + look.py * (held ? 0.12 : -0.07)), w * (base[1] + look.spin + look.px * (held ? 0 : 0.07)), w * held * look.px * 0.34];
@@ -689,6 +725,11 @@ function guides(s) {
     const a = hold.c.nodes[0], b = hold.end; lines.push([[toScreen(a.x, a.y, 0), toScreen(b.x, b.y, 0)], false, 0.55]);
     if (hold.c.neg) { const p = along(hold.c); if (p) lines.push([p, false]); }
   }
+  // in the dark the pegs are hard to see: while a cord is being pulled they get a dot each
+  if (dark && hold && hold.kind === 'draw' && hold.far) {
+    ox.setTransform(dpr, 0, 0, dpr, 0, 0); ox.fillStyle = ink; const a = calm.matches ? 1 : Math.min(1, (performance.now() - hold.t1) / 200); if (a < 1) again = true;
+    B().pegs.forEach((g, i) => { if (g.off) return; const [x, y] = toScreen(g.x, g.y, hold.z), on = S.hot.has(i); ox.globalAlpha = a * (on ? 1 : 0.5); ox.beginPath(); ox.arc(x, y, on ? 2.6 : 1.7, 0, 7); ox.fill(); }); ox.globalAlpha = 1;
+  }
   if (S.key != null && document.activeElement === pc) {
     const g = B().pegs[S.key], [x, y] = toScreen(g.x, g.y), P = S.path.map((i) => toScreen(B().pegs[i].x, B().pegs[i].y));
     if (P.length) lines.push([[...P, [x, y]], false]);
@@ -704,6 +745,26 @@ function guides(s) {
   }
   for (const [p, shut, a = 1] of lines) { ox.globalAlpha = a; draw(p, shut); ox.setLineDash([]); ox.lineWidth = 3.4; ox.strokeStyle = paper; ox.stroke(); ox.setLineDash([6, 5]); ox.lineWidth = 1.8; ox.strokeStyle = ink; ox.stroke(); }
   ox.setLineDash([]); ox.globalAlpha = 1;
+  const t = performance.now(), own = hold && hold.c && SHEETS[S.doc.sheet].inks[hold.c.ink]; S.rings = S.rings.filter((q) => t - q.t < 240);
+  for (const q of S.rings) {
+    const u = (t - q.t) / 240, e = 1 - (1 - u) ** 3, [x, y] = toScreen(q.g.x, q.g.y, hold?.z), r0 = q.g.r * view.k; q.c ||= own || ink;
+    ox.beginPath(); ox.arc(x, y, r0 + (34 - r0 * 0.3) * e, 0, 7); ox.globalAlpha = 1 - u; ox.lineWidth = 3 * (1 - e) + 0.5; ox.strokeStyle = apart(q.c, dark ? '#08090A' : paper) < 1.6 ? ink : q.c; ox.stroke();
+  }
+  ox.globalAlpha = 1; if (S.rings.length) again = true;
+  if (hold && hold.touch && hold.far && hold.kind !== 'orbit' && hold.kind !== 'pluck') loupe(t, ink, paper);
+}
+/* close pegs hide under a fingertip: show them above it, twice as large */
+let again = false;
+function loupe(t, ink, paper) {
+  if (hold.near === undefined) { const P = B().pegs.filter((g) => !g.off); let d = 1e9; P.forEach((a, i) => { for (let j = i + 1; j < P.length; j++) d = Math.min(d, Math.hypot(a.x - P[j].x, a.y - P[j].y)); }); hold.near = d * view.k; }
+  if (hold.near > 48) return;
+  const [x, y] = hold.pen, R = 52, a = calm.matches ? 1 : Math.min(1, (t - hold.t1) / 120), aside = Math.max(0, Math.min(1, (190 - y) / 60)), left = hold.side ??= x > view.w / 2 ? -1 : 1;
+  const cx = Math.max(R + 8, Math.min(view.w - R - 8, x + left * 92 * aside)), cy = Math.max(R + 8, y - 88 * (1 - aside) + 4 * aside);
+  ox.save(); ox.globalAlpha = a; ox.beginPath(); ox.arc(cx, cy, R, 0, 7); ox.fillStyle = paper; ox.fill(); ox.save(); ox.clip();
+  for (const [cv, on] of [[sc, look.rise > 0 && stage], [pc, look.rise < 0.1]]) if (on) { const f = cv.width / view.w, m = R / 2; ox.drawImage(cv, (x - m) * f, (y - m) * f, 2 * m * f, 2 * m * f, cx - R, cy - R, 2 * R, 2 * R); }
+  if (S.mat === 'light') { ox.fillStyle = ink; for (const g of B().pegs) { if (g.off) continue; const [gx, gy] = toScreen(g.x, g.y, hold.z); ox.globalAlpha = a * 0.6; ox.beginPath(); ox.arc(cx + (gx - x) * 2, cy + (gy - y) * 2, 3.4, 0, 7); ox.fill(); } ox.globalAlpha = a; }
+  ox.restore(); ox.lineWidth = 5; ox.strokeStyle = paper; ox.stroke(); ox.lineWidth = 2; ox.strokeStyle = ink; ox.stroke(); ox.restore();
+  if (a < 1) again = true;
 }
 
 export function paintBoard(ctx, s, v, scale, sheet, pegs, hot, ring = 1) {
@@ -729,14 +790,14 @@ function setMat(m) {
   if (S.wall) $('#aim').classList.remove('on');
   if (hold && hold.kind !== 'orbit') { S.want = m; return; }
   const was = S.mat; S.mat = m; keep(); ui(); colours();
-  if (m === 'print') { aimAt('rise', 0, 900); aimAt('lit', 0, 400); return; }
+  if (m === 'print') { aimAt('rise', 0, 900, S.touched); aimAt('lit', 0, 400); return; }
   const slow = setTimeout(() => hint('one second'), 500);
   need3d().then(() => {
     clearTimeout(slow); if ($('#hint').textContent === 'one second') hint(S.touched ? '' : S.first || '');
     if (S.mat !== m) return;
-    if (look.rise < 1) aimAt('rise', 1, 1250);
+    if (look.rise < 1) aimAt('rise', 1, S.touched ? 900 : 1250, S.touched); // asked for by hand: it starts at once
     aimAt('lit', m === 'light' ? 1 : 0, m === 'light' ? 420 : 500);
-    if (m === 'light') go.lit.t0 += was === 'print' && look.rise < 1 && !calm.matches ? 750 : 0;
+    if (m === 'light') go.lit.t0 += was === 'print' && look.rise < 1 && !calm.matches ? (S.touched ? 450 : 750) : 0;
     if (m === 'light' && was !== 'light') B().cords.forEach((c, i, L) => sound.pluck(80 + i * 60, 0.35, 0, 'light', (260 + go.lit.t0 - performance.now() + i * beat(L.length)) / 1000));
     colours(); touch();
     if (S.touched && !S.told && !S.wall) { S.told = true; hint('drag the paper to turn it', 3600); }
@@ -758,7 +819,7 @@ function change(o) {
   const c = target(); S.want = null; Object.assign(c, o); Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
   ui(); touch(); if (S.sel) { if ('w' in o) later(); else commit(); }
 }
-let timer; const later = () => { clearTimeout(timer); timer = setTimeout(commit, 350); };
+let timer; const later = (word) => { clearTimeout(timer); timer = setTimeout(commit, 350, word); };
 const press = (el, on) => el.setAttribute('aria-pressed', on);
 
 function ui() {
@@ -872,12 +933,13 @@ function build() {
   $('#weave').onclick = () => (app.classList.contains('writing') ? say.blur() : say.value.trim() ? send() : reweave());
   say.oninput = () => { if (!say.isComposing) { spell(say.value); pill(); } };
   say.onfocus = () => { hint(''); closePops(); if (small()) writing(true); };
-  say.onblur = () => writing(false);
+  say.onblur = () => { writing(false); if (S.run || S.word) { commit(true); S.run = false; } };
   say.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); say.blur(); } };
   window.visualViewport?.addEventListener('resize', () => { if (app.classList.contains('writing')) { S.soft = fit = true; dirty = true; scrollTo(0, 0); } });
   $('#sound').onclick = () => { const on = sound.toggle(); press($('#sound'), on); if (on) { B().cords.forEach((c, i) => setTimeout(() => ring(c, 10, 0.7), i * 130)); hint('drag across the cords to play', 3200); } };
   $('#save').onclick = () => S.again ? (again => { S.again = null; $('#save').textContent = 'save'; hint(''); again(); })(S.again) : S.saving ? (S.saving.stop = true) : pop('#save', '#savebox'); $('#help').onclick = () => pop('#help', '#helpbox');
-  $('#edit').onclick = () => { const on = app.classList.toggle('editing'); hint(''); $('#edit').textContent = on ? 'done' : 'edit'; $('#edit').setAttribute('aria-expanded', on); fit = true; };
+  $('#edit').onclick = () => { const on = app.classList.toggle('editing'); hint(''); $('#edit').textContent = on ? 'done' : 'edit'; $('#edit').setAttribute('aria-expanded', on); S.soft = fit = true; };
+  swipeAway();
   $$('[data-save]').forEach((b) => (b.onclick = () => doSave(b.dataset.save)));
   $('#file').onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -908,6 +970,15 @@ function build() {
   pc.addEventListener('focus', () => { if (pc.matches(':focus-visible') && S.key == null) { S.key = B().pegs.findIndex((g) => !g.off); dirty = true; } });
   pc.addEventListener('blur', () => { dirty = true; });
   $('#fit').onclick = straighten; wallHands();
+}
+
+/* the edit sheet follows a finger pulling it down, and closes */
+function swipeAway() {
+  const el = $('#side'), box = $('.scroll'); let from = null, d = 0;
+  el.addEventListener('touchstart', (e) => { from = small() && box.scrollTop <= 0 && e.touches.length === 1 && !e.target.closest('input, .plates') ? [e.touches[0].clientX, e.touches[0].clientY] : null; d = 0; }, { passive: true });
+  el.addEventListener('touchmove', (e) => { if (!from) return; const x = e.touches[0].clientX - from[0], y = e.touches[0].clientY - from[1]; if (!d && (y < 6 || Math.abs(x) > y)) { if (Math.hypot(x, y) > 12) from = null; return; } d = Math.max(0, y); el.style.transform = `translateY(${d}px)`; $('#edit').style.opacity = 0; }, { passive: true });
+  const end = () => { if (!from) return; from = null; el.style.transition = 'transform .2s ease-out'; const shut = d > 60; el.style.transform = shut ? 'translateY(100%)' : ''; setTimeout(() => { el.style.transition = el.style.transform = $('#edit').style.opacity = ''; if (shut) $('#edit').click(); }, d ? 200 : 0); d = 0; };
+  el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
 }
 
 /* drawing by keyboard: arrows walk the pegs, enter picks them up, enter on the first one closes */
@@ -974,6 +1045,7 @@ else {
 if (embed) { app.classList.add('bare', 'embed'); pc.addEventListener('click', () => app.classList.add('awake')); }
 if (!now) now = encode(S.doc); colours(); ui();
 requestAnimationFrame(tick);
+{ const l = document.createElement('link'); l.rel = 'preload'; l.as = 'script'; l.href = 'stage3d.js'; if (!embed || (asked && asked !== 'print')) setTimeout(() => document.head.append(l), 300); } // so the first tap on cord finds it ready
 // the opening: it weaves as print, stands up, and the lights go out. A hand on anything stops the show.
 const show = first && !asked && (called || !liked) && !query.has('plate'), want = asked || (!called && liked) || (first ? 'cord' : saved && saved.mat);
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
