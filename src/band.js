@@ -28,15 +28,6 @@ const wrapPi = (a) => {
 let uid = 1;
 export const node = (p, d = 1, s = 0, x = 0, y = 0) => ({ id: uid++, p, d, s, x, y, v: null });
 
-/* A poster lays drawings over each other. Each keeps to its own pegs: to it, the
-   others are not there. */
-const seen = new WeakMap();
-export function on(pegs, l) {
-  if (l === undefined) return pegs;
-  let m = seen.get(pegs); if (!m || m.n !== pegs.length) seen.set(pegs, (m = { n: pegs.length, gone: pegs.map((g) => Object.create(g, { off: { value: true } })) }));
-  return (m[l] ||= pegs.map((g, i) => (g.l === l ? g : m.gone[i])));
-}
-
 /* Effective peg radius: a free point inside a peg shrinks it, so a tangent
    always exists and the band stays on its side of the centre. */
 export function radii(pegs, nodes) {
@@ -46,7 +37,9 @@ export function radii(pegs, nodes) {
     const g = pegs[i];
     let r = g.off ? -1 : g.r;
     for (const f of free) {
-      const dist = Math.hypot(f.x - g.x, f.y - g.y);
+      const dx = f.x - g.x, dy = f.y - g.y, d2 = dx * dx + dy * dy;
+      if (d2 > g.r * g.r * 1.05) continue; // far enough away: the peg keeps its size
+      const dist = Math.sqrt(d2);
       if (dist * 0.98 < r) r = Math.max(0.2, dist * 0.98);
     }
     out[i] = r;
@@ -60,13 +53,13 @@ const circleOf = (n, pegs, R) =>
 /* the line that leaves circle a (centre on side da) and lands on b (side db) */
 function tangent(a, da, b, db) {
   const dx = b.x - a.x, dy = b.y - a.y;
-  const L = Math.hypot(dx, dy) || 1e-9;
+  const L = Math.sqrt(dx * dx + dy * dy) || 1e-9;
   const k = db * b.r - da * a.r;
   const th = Math.atan2(dy, dx) - Math.asin(Math.max(-1, Math.min(1, k / L)));
   const nx = -Math.sin(th), ny = Math.cos(th);
   const x0 = a.x - da * a.r * nx, y0 = a.y - da * a.r * ny;
   const x1 = b.x - db * b.r * nx, y1 = b.y - db * b.r * ny;
-  return { th, x0, y0, x1, y1, L: Math.hypot(x1 - x0, y1 - y0) };
+  return { th, x0, y0, x1, y1, L: Math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2) };
 }
 
 export function spansOf(nodes, closed, pegs, R) {
@@ -162,7 +155,10 @@ export function moveFree(nodes, closed, f, x, y, pegs) {
     if (L < 1e-6) break;
     // finer steps close to a peg's centre, where the side is decided
     let step = STEP;
-    for (const g of pegs) if (!g.off) step = Math.min(step, Math.max(0.3, Math.hypot(f.x - g.x, f.y - g.y) * 0.2));
+    for (const g of pegs) {
+      const gx = f.x - g.x, gy = f.y - g.y, d2 = gx * gx + gy * gy;
+      if (!g.off && d2 < 25 * STEP * STEP) step = Math.min(step, Math.max(0.3, Math.sqrt(d2) * 0.2));
+    }
     const k = Math.min(1, step / L);
     f.x += dx * k; f.y += dy * k;
     if (solve(nodes, closed, pegs)) changed = true;
@@ -342,4 +338,11 @@ export function unpack(list, pegs) {
   });
   solve(nodes, true, pegs, R);
   return nodes;
+}
+
+/* how often a band's straight stretches cross each other */
+export function crossings(L) {
+  const f = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax); let n = 0;
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const a = L[i], b = L[j]; if (f(a.x0, a.y0, a.x1, a.y1, b.x0, b.y0) * f(a.x0, a.y0, a.x1, a.y1, b.x1, b.y1) < 0 && f(b.x0, b.y0, b.x1, b.y1, a.x0, a.y0) * f(b.x0, b.y0, b.x1, b.y1, a.x1, a.y1) < 0) n++; }
+  return n;
 }

@@ -11,6 +11,7 @@ export const SHEETS = {
   black: { peg: '#2A2B2E', paper: '#0C0C0D', ink: '#FAFCFD', blend: 'screen', inks: ['#E8291C', '#8F1410', '#F56400', '#FAFCFD', '#6E7479', '#2B6BF3', '#F7C51E'], names: ['red', 'dark red', 'orange', 'white', 'grey', 'blue', 'yellow'] },
   yellow: { peg: '#E3B400', paper: '#FFE61F', ink: '#1A1712', blend: 'multiply', inks: ['#FF8A1F', '#F4511E', '#F56400', '#1A1712', '#EF7BB0', '#29A3DB', '#FFFFFF'], names: ['light orange', 'vermilion', 'orange', 'black', 'pink', 'blue', 'white'] },
   blue: { peg: '#3E5BF0', paper: '#1F3FE0', ink: '#FFFFFF', blend: 'source-over', inks: ['#FFFFFF', '#FF8FC6', '#F56400', '#8FD4FF', '#0B1A66', '#FFE61F', '#37D39B'], names: ['white', 'pink', 'orange', 'pale blue', 'navy', 'yellow', 'green'] },
+  orange: { peg: '#FF9A4D', paper: '#F56400', ink: '#17160F', blend: 'source-over', inks: ['#17160F', '#FAFCFD', '#FFD928', '#FFB3D6', '#8E2A00', '#1F3FE0', '#F5F1E6'], names: ['black', 'white', 'yellow', 'pink', 'brown', 'blue', 'cream'] },
   stone: { peg: '#D9BE97', paper: '#C9CED2', ink: '#15181B', blend: 'multiply', inks: ['#F56400', '#15181B', '#FFFFFF', '#5C6B78', '#D8344A', '#2F6FD6', '#F3C623'], names: ['orange', 'black', 'white', 'slate', 'red', 'blue', 'yellow'] },
 };
 

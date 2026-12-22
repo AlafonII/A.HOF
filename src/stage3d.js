@@ -12,6 +12,7 @@ import { Glow } from './glow.js';
 import { swing, inkOf, rails, paintCord } from './print.js';
 import { SHEETS } from './compose.js';
 import clip from 'polygon-clipping';
+import { crossings } from './band.js';
 
 const RADIAL = 20;
 const WHITE = new Color('#fff');
@@ -448,7 +449,7 @@ export class Stage {
 
     // pegs
     const lines = shown.some((i) => i.c.style !== 'solid') || !shown.length;
-    let wide = 0; const own = new Map(); for (const i of shown) if (i.c.style !== 'solid') { if (i.c.l === undefined) wide = Math.max(wide, i.c.w); else own.set(i.c.l, Math.max(own.get(i.c.l) || 0, i.c.w)); }
+    let wide = 0; for (const i of shown) if (i.c.style !== 'solid') wide = Math.max(wide, i.c.w);
     if (!this.pegs || this.pegs.count < pegs.length) {
       if (this.pegs) this.root.remove(this.pegs);
       this.pegs = new InstancedMesh(this.pegGeo, this.pegMat, pegs.length + 40);
@@ -463,7 +464,7 @@ export class Stage {
     this.feet = [];
     const left = Math.min(...pegs.map((g) => g.x)), wideX = Math.max(1, Math.max(...pegs.map((g) => g.x)) - left);
     for (let i = 0; i < this.pegs.instanceMatrix.count; i++) {
-      const g = pegs[i], r = !g || g.off || g.r === 1 || under(g) ? 0 : g.r < 1.5 ? 4 : Math.max(8, Math.min(g.r * 0.74, g.r - Math.max(wide, own.get(g.l) || 0) / 2 - 0.25));
+      const g = pegs[i], r = g && !g.off && !under(g) ? Math.max(8, Math.min(g.r * 0.74, g.r - wide / 2 - 0.25)) : 0;
       // standing up, a wave runs through the pegs from left to right
       const wave = up < 1 && g ? Math.min(1, (1 - up) * 4) * Math.exp(-(((up * 1.5 - 0.2 - (g.x - left) / wideX) / 0.17) ** 2)) : 0;
       const h = Math.max(0.01, (lines ? this.high26 * (1 + 0.03 * odd(i, 1)) : 9) * up * (1 + 1.1 * wave));
@@ -497,7 +498,8 @@ export class Stage {
         m.visible = true; m.geometry.dispose();
         const ring = plain(Array.from({ length: n }, (_, i) => [this.P[i * 3], this.P[i * 3 + 1]]));
         let parts = [[ring]];
-        try { if (over.length) parts = clip.difference([ring], ...over.map((q) => [q.poly])); } catch { /* keep it whole */ }
+        // a cord that crosses itself fills in and out by turns, as it does on paper
+        try { if (over.length) parts = clip.difference([ring], ...over.map((q) => [q.poly])); else if (crossings(it.segs.filter((q) => q.t === 'L'))) parts = clip.union([ring]); } catch { /* keep it whole */ }
         const path = (R) => { const sh = new Shape(); R.forEach((p, i) => sh[i ? 'lineTo' : 'moveTo'](p[0], p[1])); return sh; };
         const shapes = parts.map(([o, ...h]) => { const sh = path(o); sh.holes = h.map(path); return sh; });
         m.geometry = new ExtrudeGeometry(shapes, { depth: Math.max(0.1, (it.th - 4) * up * (it.part ?? 1)), bevelEnabled: true, bevelThickness: 2 * up + 0.01, bevelSize: 2.4, bevelOffset: -2.4, bevelSegments: 3, curveSegments: 1 });

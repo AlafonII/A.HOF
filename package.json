@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "chosen": "node scripts/chosen.mjs",
     "build": "node build.mjs",
     "test": "node tests/band.test.js",
     "ship": "npm run build && node ship.mjs"

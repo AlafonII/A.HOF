@@ -47,14 +47,14 @@ Z ###/..#/..#/.#./#../#../###
 - .../.../.../###/.../.../...
 ♥ .../##.##/#####/#####/.###./..#../.....`.split('\n').forEach((l) => { G[l[0]] = l[0] === '.' ? ['', '', '', '', '', '', '#'] : l.slice(2).split('/'); });
 const HIGH = 7;
-export const wide = (ch) => (ch === ' ' ? 1 : Math.max(...G[ch].map((r) => r.length)));
+const wide = (ch) => (ch === ' ' ? 1 : Math.max(...G[ch].map((r) => r.length)));
 
 /* what can be written: accents are dropped, everything unknown too */
 export const clean = (t) => [...t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/<3|[❤💛💙💚🧡💜🖤🤍]\uFE0F?/gu, '♥')].filter((c) => G[c] || c === ' ').join('').replace(/ +/g, ' ').replace(/^ /, '').slice(0, 24);
 
 const made = {};
 /* a letter is worked out once, on a board of its own */
-export function shape(ch, r) {
+function shape(ch, r) {
   return (made[ch + r] ||= (() => {
     const w = wide(ch), pegs = makePegs(w, HIGH, r), cells = G[ch].flatMap((row, y) => [...row].flatMap((c, x) => (c === '#' ? [[x, y]] : [])));
     return { w, cords: bandsOf(cells, pegs).map((n) => pack(n)) };

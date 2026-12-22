@@ -1,16 +1,18 @@
 # a.hof
 
-Pull a cord round some pegs. See it as a print, as real cord on wooden pegs, or as light.
+Pull a cord round some pegs and print it. Then see the same drawing as real cord on wooden pegs, or as light.
 
 ![a.hof](changes/a.hof.webp)
 
 Designed by **AXLN**. Open `index.html`: no server, no install.
 
+- **shuffle** to the next poster. Every one is a few cords round a grid of pegs, and *how it's made* shows it being pulled and inked. `?p=12` is a link to one.
 - **write** a name. It is woven letter by letter, and `?w=alex` is a link to it.
-- **draw** a cord round the pegs. It pulls tight on exactly the pegs you went round.
+- **draw** a cord round the pegs: a line, three, five, filled in, cut out, or swelling with the pegs. Change the size of the pegs and the whole poster changes. It pulls tight on exactly the pegs you went round.
 - **move** a cord onto another peg, push a peg, or double click to add or remove one.
 - **pluck** the cords. Every one is a string, and its length is its note. A finger on a phone gets a magnifier when the pegs are close.
-- **print, cord, light**: one drawing, three materials.
+- **print, cord, light**: one drawing, three materials. Two inks print over each other when the third colour is a clean one.
+- **leave the pegs in**: the construction stays in the print.
 - **on a wall** (phones): the camera opens and the drawing hangs on the wall in front of you, as a poster, in cord or lit. Tap to place it, drag, pinch, twist, take the picture. Nothing leaves the phone.
 - **+ board** makes a copy. Change it, press play, and one becomes the other.
 - **save** a picture, a vector, a gif, a video, a link, or a file to edit later.
@@ -22,7 +24,8 @@ Press `?` for the keys. Everything can also be drawn with the keyboard: arrows w
 | file | what it does |
 |---|---|
 | `src/band.js` | the taut band: which pegs, which side, how far round |
-| `src/compose.js` | papers, inks, the weave, the drawings to start with |
+| `src/compose.js` | papers, inks, the older drawings |
+| `src/poster.js` | the posters: how a cord is chosen, and the ones picked by eye (`npm run chosen`) |
 | `src/print.js` | flat ink on canvas, with exact arcs |
 | `src/letters.js` | the alphabet: every letter is a set of pegs |
 | `src/stage3d.js` | the same bands as cord and as neon (three.js, loaded only when asked for) |

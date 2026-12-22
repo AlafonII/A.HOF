@@ -1,9 +1,9 @@
 /* The document: saving, links, old project files, morphs and SVG. */
-import { pack, unpack, trace, outline, radii, solve, loosen, release, on } from './band.js';
+import { pack, unpack, trace, outline, radii, solve, loosen, release } from './band.js';
 import { makePegs, cord, SHEETS, PITCH } from './compose.js';
 import { inkOf, itemsOf, plan } from './print.js';
 
-const STYLES = ['line', 'inline', 'solid', 'shape', 'ripple'];
+const STYLES = ['line', 'inline', 'solid', 'five', 'swell'];
 const r1 = (v) => Math.round(v * 10) / 10;
 
 /* Pegs are only written down when they differ from the plain grid. */
@@ -13,27 +13,27 @@ export function encode(doc) {
     const grid = makePegs(cols, rows, q.r), diff = [];
     q.pegs.forEach((g, i) => {
       const e = grid[i];
-      if (!e || e.x !== g.x || e.y !== g.y || g.off || Math.abs(g.r - q.r) > 0.05) diff.push([i, r1(g.x), r1(g.y), r1(g.r), g.off ? 1 : 0, ...(g.l === undefined ? [] : [g.l])]);
+      if (!e || e.x !== g.x || e.y !== g.y || g.off || Math.abs(g.r - q.r) > 0.05) diff.push([i, r1(g.x), r1(g.y), r1(g.r), g.off ? 1 : 0]);
     });
-    return [r1(q.r), diff, q.cords.filter((c) => c.nodes.length && c.closed !== false).map((c) => [c.ink, r1(c.w), STYLES.indexOf(c.style), (c.neg ? 1 : 0) + (c.over ? 2 : 0) + (c.flip ? 4 : 0), c.echo, pack(c.nodes).flat(), ...(c.l === undefined ? [] : [c.l])])];
+    return [r1(q.r), diff, q.cords.filter((c) => c.nodes.length && c.closed !== false).map((c) => [c.ink, r1(c.w), STYLES.indexOf(c.style), c.neg ? 1 : 0, c.echo, pack(c.nodes).flat()])];
   });
-  return JSON.stringify([1, cols, rows, doc.sheet, b, ...(doc.crop ? [doc.crop.map(r1)] : [])]);
+  return JSON.stringify([1, cols, rows, doc.sheet, b, ...(doc.drawn ? [1] : [])]);
 }
 
 export function decode(text) {
-  const [v, cols, rows, sheet, bs, crop] = JSON.parse(text);
+  const [v, cols, rows, sheet, bs, drawn] = JSON.parse(text);
   if (v !== 1 || !SHEETS[sheet] || !Array.isArray(bs) || !bs.length || cols * rows > 900) throw new Error('not an a.hof drawing');
   const boards = bs.map(([r, diff, cs]) => {
     const pegs = makePegs(cols, rows, r);
-    for (const [i, x, y, pr, off, l] of diff) pegs[i] = { x, y, r: pr, ...(off ? { off: true } : {}), ...(l === undefined ? {} : { l }) };
-    const cords = cs.map(([ink, w, st, bits, echo, flat, l]) => {
+    for (const [i, x, y, pr, off] of diff) pegs[i] = { x, y, r: pr, ...(off ? { off: true } : {}) };
+    const cords = cs.map(([ink, w, st, neg, echo, flat]) => {
       const list = []; for (let i = 0; i < flat.length; i += 3) list.push(flat.slice(i, i + 3));
       if (list.some(([p]) => !pegs[p])) throw new Error('not an a.hof drawing');
-      return cord(unpack(list, on(pegs, l)), { ...(l === undefined ? {} : { l }), ...(bits & 2 ? { over: true } : {}), ...(bits & 4 ? { flip: true } : {}), ink: typeof ink === 'string' ? (/^#[0-9a-f]{6}$/i.test(ink) ? ink : 0) : ink | 0, w: +w, style: STYLES[st] || 'line', neg: !!(bits & 1), echo: Math.min(4, echo | 0) });
+      return cord(unpack(list, pegs), { ink: typeof ink === 'string' ? (/^#[0-9a-f]{6}$/i.test(ink) ? ink : 0) : ink | 0, w: +w, style: STYLES[st] || 'line', neg: !!neg, echo: Math.min(4, echo | 0) });
     });
     return { r, pegs, cords };
   });
-  return { cols, rows, sheet, boards, ...(Array.isArray(crop) && crop.length > 2 && crop.length < 5 && crop.every(Number.isFinite) ? { crop } : {}) };
+  return { cols, rows, sheet, boards, ...(drawn ? { drawn: true } : {}) };
 }
 
 export const toHash = (doc, mat) => mat[0] + btoa(encode(doc)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -151,19 +151,20 @@ function dOf(segs, off = 0) {
   }
   return d + 'Z';
 }
-export function toSVG(b, sheet, box) {
-  const S = SHEETS[sheet], L = plan(b, sheet); let art = L.map((o, i) => (o.clip ? `<clipPath id="c${i}"><path clip-rule="evenodd" d="${o.clip.map((q) => dOf(q, 0)).join('')}"/></clipPath>` : '')).join('');
-  for (const [i, o] of L.entries()) {
-    if (o.clip && !o.clip.length) continue;
-    const d = o.off.map((q) => dOf(o.segs, q)).join(''), at = [o.clip ? `clip-path="url(#c${i})"` : '', o.dx || o.dy ? `transform="translate(${o.dx} ${o.dy})"` : '', o.alpha < 1 ? `opacity="${f2(o.alpha)}"` : '', o.mode === 'source-over' ? '' : `style="mix-blend-mode:${o.mode}"`].filter(Boolean).join(' ');
-    art += `<path d="${d}" ${o.fill ? `fill="${o.color}"` : `fill="none" stroke="${o.color}" stroke-width="${f2(o.w)}" stroke-linejoin="round"`}${at ? ' ' + at : ''}/>`;
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.map(f2).join(' ')}"><rect x="${f2(box[0])}" y="${f2(box[1])}" width="${f2(box[2])}" height="${f2(box[3])}" fill="${S.paper}"/><g style="isolation:isolate"><rect x="${f2(box[0])}" y="${f2(box[1])}" width="${f2(box[2])}" height="${f2(box[3])}" fill="${S.paper}"/>${art}</g></svg>`;
+export function toSVG(b, sheet, box, drawn) {
+  const S = SHEETS[sheet], [x, y, w, h] = box.map(f2), whole = `M${x} ${y}h${w}v${h}h${-w}z`, defs = new Map(), hole = (segs) => { const d = dOf(segs); if (!defs.has(d)) defs.set(d, 'c' + defs.size); return defs.get(d); };
+  const art = plan(b, sheet, drawn).map((o) => {
+    const at = [o.dx || o.dy ? `transform="translate(${o.dx} ${o.dy})"` : '', o.alpha < 1 ? `opacity="${f2(o.alpha)}"` : ''].filter(Boolean).join(' '), blend = o.mode === 'source-over' ? '' : ` style="mix-blend-mode:${o.mode}"`;
+    let t = `<path d="${o.off.map((q) => dOf(o.segs, q)).join('')}" ${o.fill ? `fill="${o.color}" fill-rule="evenodd"` : `fill="none" stroke="${o.color}" stroke-width="${f2(o.w)}" stroke-linejoin="round"`}${at ? ' ' + at : ''}${o.holes.length ? '' : blend}/>`;
+    o.holes.forEach((q, i) => { t = `<g clip-path="url(#${hole(q)})"${i === o.holes.length - 1 ? blend : ''}>${t}</g>`; }); return t;
+  }).join('');
+  const paper = `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${S.paper}"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x} ${y} ${w} ${h}">${[...defs].map(([d, id]) => `<clipPath id="${id}"><path clip-rule="evenodd" d="${whole}${d}"/></clipPath>`).join('')}${paper}<g style="isolation:isolate">${paper}${art}</g></svg>`;
 }
 
 /* ---- PDF: the poster at its real size, in vectors. The page is the trimmed sheet; the
    ink goes on 3 mm further, for a printer who cuts it. ---- */
-export function toPDF(b, sheet, box, long = 700) {
+export function toPDF(b, sheet, box, drawn, long = 700) {
   const S = SHEETS[sheet], mm = 72 / 25.4, k = (long * mm) / Math.max(box[2], box[3]), m = 3 * mm, w = box[2] * k, h = box[3] * k, n3 = (v) => +v.toFixed(3);
   const rgb = (c) => [1, 3, 5].map((i) => n3(parseInt(c.slice(i, i + 2), 16) / 255)).join(' '), states = [], state = (o) => { const q = `/BM /${{ multiply: 'Multiply', screen: 'Screen' }[o.mode] || 'Normal'} /ca ${n3(o.alpha)} /CA ${n3(o.alpha)}`; let i = states.indexOf(q); if (i < 0) i = states.push(q) - 1; return `/G${i} gs`; };
   const path = (segs, off) => {
@@ -175,7 +176,8 @@ export function toPDF(b, sheet, box, long = 700) {
     return d + 'h\n';
   };
   let c = `${rgb(S.paper)} rg 0 0 ${n3(w + 2 * m)} ${n3(h + 2 * m)} re f\n${n3(k)} 0 0 ${n3(-k)} ${n3(m - box[0] * k)} ${n3(m + h + box[1] * k)} cm 1 j\n`;
-  for (const o of plan(b, sheet)) if (!o.clip || o.clip.length) c += `q ${o.clip ? o.clip.map((q) => path(q, 0)).join('') + 'W* n\n' : ''}${state(o)} ${o.dx || o.dy ? `1 0 0 1 ${o.dx} ${o.dy} cm ` : ''}${rgb(o.color)} ${o.fill ? 'rg' : 'RG ' + n3(o.w) + ' w'}\n${o.off.map((q) => path(o.segs, q)).join('')}${o.fill ? 'f' : 'S'} Q\n`;
+  const whole = `${n3(box[0] - 99)} ${n3(box[1] - 99)} ${n3(box[2] + 198)} ${n3(box[3] + 198)} re\n`;
+  for (const o of plan(b, sheet, drawn)) c += `q ${o.holes.map((q) => whole + path(q, 0) + 'W* n\n').join('')}${state(o)} ${o.dx || o.dy ? `1 0 0 1 ${o.dx} ${o.dy} cm ` : ''}${rgb(o.color)} ${o.fill ? 'rg' : 'RG ' + n3(o.w) + ' w'}\n${o.off.map((q) => path(o.segs, q)).join('')}${o.fill ? 'f*' : 'S'} Q\n`;
   const trim = `[${[m, m, m + w, m + h].map(n3).join(' ')}]`, objs = [
     '<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n3(w + 2 * m)} ${n3(h + 2 * m)}] /BleedBox [0 0 ${n3(w + 2 * m)} ${n3(h + 2 * m)}] /TrimBox ${trim} /CropBox ${trim} /Group << /S /Transparency /CS /DeviceRGB /I true >> /Contents 4 0 R /Resources << /ExtGState << ${states.map((q, i) => `/G${i} << ${q} >>`).join(' ')} >> >> >>`,

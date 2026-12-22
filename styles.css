@@ -48,8 +48,7 @@ h1 { font: 400 26px/1 'Archivo Black', sans-serif; letter-spacing: -.025em; padd
 .scroll { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; max-height: calc(100vh - 90px); overflow: auto; scrollbar-width: none; padding: 5px; margin: -5px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 30px; }
 .styles, .seg, .step { display: flex; gap: 14px; align-items: center; }
-.styles { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 8px 0; margin: 10px 0 6px; } #app:not(.sheet) [data-style='swap'], #app:not(.sheet) #laprow { display: none; }
-.pieces { display: flex; justify-content: space-between; margin: 0 -3px; } .pieces button { width: 28px; height: 30px; display: grid; place-items: center; touch-action: none; cursor: grab; } .pieces svg { width: 23px; height: 23px; fill: var(--ink); transition: transform .15s; } @media (hover: hover) { .pieces button:hover svg { transform: scale(1.18); } }
+.styles { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 8px 0; margin: 10px 0 6px; }
 #wrow.idle { opacity: .4; pointer-events: none; } [hidden] { display: none !important; }
 .styles button { display: grid; gap: 3px; justify-items: center; text-align: center; }
 .styles svg { width: 34px; height: 20px; fill: none; stroke: currentColor; } .styles .f { fill: currentColor; stroke: none; }
@@ -63,7 +62,7 @@ h1 { font: 400 26px/1 'Archivo Black', sans-serif; letter-spacing: -.025em; padd
 .inks button { width: 17px; height: 28px; display: grid; place-items: center; }
 .inks i { width: 17px; height: 17px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line); }
 .inks [aria-pressed='true'] i { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
-.papers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.papers { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
 .papers button { height: 34px; background: var(--c); box-shadow: inset 0 0 0 1px var(--line); }
 .papers [aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 4px var(--paper); }
 .plates { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
@@ -171,7 +170,7 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
   #side { display: none; left: 0; right: 0; top: auto; bottom: 0; width: auto; height: 54dvh; background: var(--paper); padding-bottom: calc(60px + var(--low)); border-top: 2px solid var(--ink); z-index: 2; transition: background .5s; }
   .popped #side { visibility: visible; }
   .scroll { height: 100%; max-height: none; padding: 14px var(--pad) 18px; margin: 0; gap: 18px; align-content: start; }
-  .styles button { min-width: 44px; } .next { order: -1; } .add { order: -2; } .pieces button { width: 44px; height: 48px; } .pieces svg { width: 32px; height: 32px; } .plates { grid-template-columns: repeat(8, 66px); overflow: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--pad)); padding: 2px var(--pad); }
+  .styles button { min-width: 44px; } .next { order: -3; } .scroll .pegs { order: -2; } .scroll .paper { order: -1; } .plates { grid-template-columns: repeat(8, 66px); overflow: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--pad)); padding: 2px var(--pad); }
   .editing #side { display: block; animation: up .26s cubic-bezier(.2,.8,.2,1); } .editing :is(.mats, .foot) { visibility: hidden; }
   .editing .tools, .editing .acts { display: none; } .editing .hist { bottom: auto; top: calc(7px + env(safe-area-inset-top, 0px)); }
   .inks button { width: 34px; height: 44px; } .inks i { width: 26px; height: 26px; }
@@ -180,7 +179,7 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
   .pop { left: var(--pad); top: calc(56px + env(safe-area-inset-top, 0px)); max-height: calc(100dvh - 70px); }
   .pop .seg button { flex: none; } .pop .seg button:first-child { text-align: left; } .pop .seg button:last-child { text-align: right; }
 }
-@media (min-width: 600px) and (max-width: 899px) and (min-height: 520px) { .scroll { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 44px; } .scroll { grid-template-rows: auto auto auto 1fr; } .scroll .add { order: 0; grid-area: 1 / 1; } .scroll .start { grid-area: 2 / 1 / 5 / 2; } .scroll .next { order: 0; grid-area: 1 / 2 / 3 / 3; } .scroll .paper { grid-area: 3 / 2; } .scroll .pegs { grid-area: 4 / 2; } .plates { grid-template-columns: repeat(4, 1fr); overflow: visible; margin: 0; padding: 0; } .pop { left: auto; width: 300px; } }
+@media (min-width: 600px) and (max-width: 899px) and (min-height: 520px) { .scroll { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 44px; } .scroll { grid-template-rows: auto auto auto 1fr; } .scroll .start { grid-area: 1 / 1 / 5 / 2; } .scroll .next { order: 0; grid-area: 1 / 2 / 3 / 3; } .scroll .paper { grid-area: 3 / 2; } .scroll .pegs { grid-area: 4 / 2; } .scroll .extra { grid-area: 5 / 2; } .plates { grid-template-columns: repeat(4, 1fr); overflow: visible; margin: 0; padding: 0; } .pop { left: auto; width: 300px; } }
 @media (max-width: 359px) { .foot { gap: 6px; } .big { padding: 0 10px 2px; min-width: 78px; } .say { padding: 0 11px 2px; } .acts, .tools { gap: 14px; } .hist { gap: 12px; } body { font-size: 13px; } .mats { gap: 11px; } }
 
 /* a phone on its side: rails left and right, the drawing gets the full height */
