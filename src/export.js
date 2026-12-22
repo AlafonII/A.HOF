@@ -3,6 +3,12 @@ import { SHEETS } from './compose.js';
 import { itemsOf } from './print.js';
 import { encode, morph, toSVG } from './doc.js';
 
+/* on a phone the picture goes to the share sheet, where it can reach photos or a friend */
+async function give(blob, ext) {
+  const f = new File([blob], 'a.hof.' + ext, { type: blob.type });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return ''; } catch (e) { if (e.name === 'AbortError') return ''; } }
+  down(blob, ext); return 'saved';
+}
 const down = (blob, ext) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `a.hof-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
 
 function box(b) {
@@ -25,32 +31,44 @@ function shot(cv, s, area, o) {
     return;
   }
   stage.r.setPixelRatio(1); stage.r.setSize(cv.width, cv.height, false);
-  Object.assign(stage.view, v, { k: v.k * 0.94 }); stage.tilt = [0.5 + look.lean, 0.2 + look.spin]; stage.rise = 1; stage.lit = S.mat === 'light' ? 1 : 0;
+  Object.assign(stage.view, v, { k: v.k * 0.94 }); stage.tilt = o.tilt || [0.5 + look.lean, 0.2 + look.spin]; stage.rise = 1; stage.lit = S.mat === 'light' ? 1 : 0;
   stage.aim(); stage.set({ items: s.items, pegs: s.pegs, sheet }); stage.render();
   c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(stage.r.domElement, 0, 0);
 }
 const canvasFor = (area, long) => { const c = document.createElement('canvas'), k = long / Math.max(area[2], area[3]); c.width = 2 * Math.round((area[2] * k) / 2); c.height = 2 * Math.round((area[3] * k) / 2); return c; };
 
-/* the loop: hold, morph, hold, morph */
+const cubic = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+/* the loop: boards morph into each other; a single board weaves itself, rests, and unravels */
 function loop(S) {
-  const n = S.doc.boards.length, still = 0.52, go = 0.78, ms = S.doc.boards.map((b, i) => morph(b, S.doc.boards[(i + 1) % n], S.doc.sheet));
-  return { T: n * (still + go), at(t) { const i = Math.floor(t / (still + go)) % n, u = Math.max(0, (t % (still + go)) - still) / go; if (!u) return { items: itemsOf(S.doc.boards[i]), pegs: S.doc.boards[i].pegs }; return ms[i](u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2); } };
+  const L = S.doc.boards, n = L.length;
+  if (n < 2) {
+    const c = L[0].cords.length, into = 1 + c * 0.2, rest = 1.6, T = into + rest + 0.8;
+    return { T, at(t) { const items = itemsOf(L[0]); items.forEach((it, i) => { const a = Math.max(0, Math.min(1, (t - i * 0.2) / 1)), b = Math.max(0, Math.min(1, (t - into - rest) / 0.7)); const p = cubic(a) * (1 - cubic(b)); if (p < 1) it.part = Math.max(0.001, p); }); return { items: items.filter((i) => i.part === undefined || i.part > 0.004), pegs: L[0].pegs }; } };
+  }
+  const still = 0.52, go = 0.78, ms = L.map((b, i) => morph(b, L[(i + 1) % n], S.doc.sheet));
+  return { T: n * (still + go), at(t) { const i = Math.floor(t / (still + go)) % n, u = Math.max(0, (t % (still + go)) - still) / go; if (!u) return { items: itemsOf(L[i]), pegs: L[i].pegs }; return ms[i](u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2); } };
 }
 
 export async function save(kind, o) {
   const { S, hint } = o;
-  if (kind === 'file') return down(new Blob([JSON.stringify({ ahof: JSON.parse(encode(S.doc)), mat: S.mat })], { type: 'application/json' }), 'json');
+  if (kind === 'file') return give(new Blob([JSON.stringify({ ahof: JSON.parse(encode(S.doc)), mat: S.mat })], { type: 'application/json' }), 'json');
   const b = S.doc.boards[S.at], area = shaped(box(b), S.shape);
-  if (kind === 'svg') return down(new Blob([toSVG(b, S.doc.sheet, area)], { type: 'image/svg+xml' }), 'svg');
-  if (S.mat !== 'print') o.stage = await o.need3d();
+  if (kind === 'svg') { const said = await give(new Blob([toSVG(b, S.doc.sheet, area)], { type: 'image/svg+xml' }), 'svg'); return said && S.mat !== 'print' ? 'saved, as flat print' : said; }
+  // a stage of its own, so the one on screen is left alone
+  if (S.mat !== 'print') { await o.need3d(); o.stage = new window.AhofStage(document.createElement('canvas')); }
+  try { return await render(kind, o, b, area); } finally { if (o.stage) o.stage.dispose(); }
+}
+
+async function render(kind, o, b, area) {
+  const { S, hint } = o;
   if (kind === 'png') {
     const cv = canvasFor(area, S.mat === 'print' ? 4000 : 3000); shot(cv, { items: itemsOf(b), pegs: b.pegs }, area, o);
-    return down(await new Promise((ok) => cv.toBlob(ok, 'image/png')), 'png');
+    return give(await new Promise((ok) => cv.toBlob(ok, 'image/png')), 'png');
   }
   const L = loop(S), breathe = () => new Promise((ok) => setTimeout(ok));
   if (kind === 'gif') {
     const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
-    const cv = canvasFor(area, 720), g = GIFEncoder(), fps = 25, n = Math.round(L.T * fps), c = cv.getContext('2d', { willReadFrequently: true });
+    const solid = S.mat !== 'print', cv = canvasFor(area, solid ? 600 : 720), g = GIFEncoder(), fps = solid ? 20 : 25, n = Math.round(L.T * fps), c = cv.getContext('2d', { willReadFrequently: true });
     let pal = null;
     for (let i = 0; i < n; i++) {
       shot(cv, L.at(i / fps), area, o); const d = c.getImageData(0, 0, cv.width, cv.height).data;
@@ -58,7 +76,7 @@ export async function save(kind, o) {
       g.writeFrame(applyPalette(d, pal), cv.width, cv.height, { palette: pal, delay: 1000 / fps });
       hint(`${Math.round((i / n) * 100)}%`); await breathe();
     }
-    g.finish(); hint(''); return down(new Blob([g.bytes()], { type: 'image/gif' }), 'gif');
+    g.finish(); return give(new Blob([g.bytes()], { type: 'image/gif' }), 'gif');
   }
   const cv = canvasFor(area, 1080), type = ['video/mp4;codecs=avc1.42E01F', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
   shot(cv, L.at(0), area, o);
@@ -66,6 +84,6 @@ export async function save(kind, o) {
   const end = new Promise((ok) => (rec.onstop = ok)); rec.start();
   const t0 = performance.now(), T = L.T * 2;
   await new Promise((ok) => { const f = () => { const t = (performance.now() - t0) / 1000; if (t >= T) return ok(); shot(cv, L.at(t % L.T), area, o); hint(`${Math.round((t / T) * 100)}%`); requestAnimationFrame(f); }; f(); });
-  rec.stop(); await end; hint('');
-  down(new Blob(bits, { type }), type.includes('mp4') ? 'mp4' : 'webm');
+  rec.stop(); await end;
+  return give(new Blob(bits, { type }), type.includes('mp4') ? 'mp4' : 'webm');
 }

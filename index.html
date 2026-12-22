@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>a.hof · by AXLN</title>
+<title>a.hof by AXLN</title>
 <meta name="description" content="Pull a cord round some pegs. Print it, build it, or light it.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#FAFCFD">
@@ -14,78 +14,37 @@
 <body>
 <main id="app">
   <canvas id="stage" aria-hidden="true"></canvas>
-  <canvas id="print" tabindex="0" role="img" aria-label="Pegboard. Pull a cord round the pegs."></canvas>
+  <canvas id="print" tabindex="0" role="application" aria-label="pegboard. arrows walk the pegs, enter picks one up"></canvas>
+  <canvas id="over" aria-hidden="true"></canvas>
 
   <header class="top">
     <h1>a.hof</h1>
-    <div class="tools" role="group" aria-label="Tool">
+    <div class="tools" role="group" aria-label="tool">
       <button data-tool="draw">draw</button>
       <button data-tool="move">move</button>
       <button data-tool="pluck">pluck</button>
     </div>
-    <div class="acts">
+    <div class="hist">
       <button id="undo" disabled>undo</button>
       <button id="redo" disabled>redo</button>
-      <button id="sound" aria-pressed="false">sound off</button>
+    </div>
+    <div class="acts">
+      <button id="sound" aria-pressed="false">sound</button>
       <button id="save" aria-expanded="false" aria-controls="savebox">save</button>
       <button id="help" aria-expanded="false" aria-controls="helpbox" aria-label="keys">?</button>
     </div>
   </header>
 
-  <div class="mats" role="group" aria-label="Material">
-    <button data-mat="print">print</button>
-    <button data-mat="cord">cord</button>
-    <button data-mat="light">light</button>
-  </div>
-
-  <button id="edit" class="only-small" aria-expanded="false" aria-controls="side">edit</button>
-
-  <aside id="side" aria-label="Settings"><div class="scroll">
-    <section>
-      <h2 id="who">next cord</h2>
-      <div class="inks" id="inks" role="group" aria-label="Ink"></div>
-      <div class="styles" id="styles" role="group" aria-label="Style">
-        <button data-style="line">line</button><button data-style="inline">inline</button><button data-style="solid">solid</button><button data-style="cut">cut</button>
-      </div>
-      <label class="wedge"><span class="sr">thickness</span>
-        <svg viewBox="0 0 200 28" preserveAspectRatio="none" aria-hidden="true"><path d="M0 14.5L200 2V26L0 14.5Z"/></svg>
-        <input type="range" id="w" min="4" max="70" step="1"></label>
-      <div class="row"><span>echo</span><div class="seg" id="echo" role="group" aria-label="Echo"><button data-n="0">0</button><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button></div></div>
-      <div class="row sel" id="sel"><button id="front">front</button><button id="back">back</button><button id="del">delete</button></div>
-    </section>
-    <section>
-      <h2>paper</h2>
-      <div class="papers" id="papers" role="group" aria-label="Paper"></div>
-    </section>
-    <section>
-      <h2>pegs</h2>
-      <div class="row"><span>across</span><div class="step"><button data-step="cols,-1" aria-label="fewer across">−</button><output id="cols"></output><button data-step="cols,1" aria-label="more across">+</button></div></div>
-      <div class="row"><span>down</span><div class="step"><button data-step="rows,-1" aria-label="fewer down">−</button><output id="rows"></output><button data-step="rows,1" aria-label="more down">+</button></div></div>
-      <label class="row"><span>size</span><input type="range" id="r" min="10" max="46" step="0.5"></label>
-      <div class="row"><button id="clear">clear the board</button></div>
-    </section>
-    <section>
-      <h2>start from</h2>
-      <div class="plates" id="plates"></div>
-    </section>
-  </div></aside>
-
-  <div class="foot">
-    <button id="weave" class="big">weave</button>
-    <div class="boards" id="boards" role="group" aria-label="Boards"></div>
-  </div>
-
-  <p id="hint" aria-live="polite"></p>
-
   <div id="savebox" class="pop" hidden>
-    <div class="seg" id="shape" role="group" aria-label="Shape"><button data-shape="0">fit</button><button data-shape="1">1:1</button><button data-shape="0.8">4:5</button><button data-shape="0.5625">9:16</button></div>
+    <div class="seg" id="shape" role="group" aria-label="shape"><button data-shape="0">fit</button><button data-shape="1">1:1</button><button data-shape="0.8">4:5</button><button data-shape="0.5625">9:16</button></div>
     <button data-save="png">picture</button>
     <button data-save="svg">vector</button>
-    <button data-save="gif" class="anim">gif</button>
-    <button data-save="video" class="anim">video</button>
+    <button data-save="gif">gif</button>
+    <button data-save="video">video</button>
     <button data-save="link">copy link</button>
-    <button data-save="file">project file</button>
-    <button data-save="open">open a file</button>
+    <hr>
+    <button data-save="file">save drawing</button>
+    <button data-save="open">open drawing</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
   </div>
 
@@ -94,16 +53,68 @@
       <dt>D M K</dt><dd>draw, move, pluck</dd>
       <dt>1 2 3</dt><dd>print, cord, light</dd>
       <dt>W</dt><dd>weave a new one</dd>
-      <dt>Z / shift Z</dt><dd>undo, redo</dd>
+      <dt>Z</dt><dd>undo</dd>
+      <dt>shift Z</dt><dd>redo</dd>
       <dt>[ ]</dt><dd>thinner, thicker</dd>
       <dt>, .</dt><dd>previous, next board</dd>
-      <dt>space</dt><dd>play the boards</dd>
-      <dt>delete</dt><dd>remove a cord</dd>
-      <dt>H</dt><dd>hide everything else</dd>
-      <dt>double click</dt><dd>add or remove a peg, in move</dd>
+      <dt>space</dt><dd>play</dd>
+      <dt>H</dt><dd>just the drawing</dd>
+    </dl>
+    <h2>with move</h2>
+    <dl>
+      <dt>click</dt><dd>pick a cord</dd>
+      <dt>delete</dt><dd>remove it</dd>
+      <dt>twice</dt><dd>add or remove a peg</dd>
     </dl>
     <p><a href="classic/index.html">the first a.hof</a></p>
   </div>
+
+  <div class="mats" role="group" aria-label="material">
+    <button data-mat="print">print</button>
+    <button data-mat="cord">cord</button>
+    <button data-mat="light">light</button>
+  </div>
+
+  <div class="foot">
+    <button id="weave" class="big">weave</button>
+    <div class="boards" id="boards" role="group" aria-label="boards"></div>
+    <div class="keys" id="boardkeys"></div>
+  </div>
+
+  <aside id="side" aria-label="settings"><div class="scroll">
+    <section class="next">
+      <h2 id="who">next cord</h2>
+      <div class="inks" id="inks" role="group" aria-label="ink"></div>
+      <div class="styles" id="styles" role="group" aria-label="style">
+        <button data-style="line">line</button><button data-style="inline">triple</button><button data-style="solid">solid</button><button data-style="cut">cut</button>
+      </div>
+      <label class="wedge"><span class="sr">thickness</span>
+        <svg viewBox="0 0 200 28" preserveAspectRatio="none" aria-hidden="true"><path d="M0 13L200 2V26L0 15Z"/></svg>
+        <input type="range" id="w" min="4" max="70" step="1"></label>
+      <div class="row"><span>echo</span><div class="seg" id="echo" role="group" aria-label="echo"><button data-n="0">0</button><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button></div></div>
+      <div class="row sel"><button id="front">front</button><button id="back">back</button><button id="del">delete</button></div>
+    </section>
+    <section>
+      <h2>paper</h2>
+      <div class="papers" id="papers" role="group" aria-label="paper"></div>
+    </section>
+    <section class="pegs">
+      <h2>pegs</h2>
+      <div class="row"><span>across</span><div class="step"><button data-step="cols,-1" aria-label="fewer across"><i class="less"></i></button><output id="cols"></output><button data-step="cols,1" aria-label="more across"><i class="more"></i></button></div></div>
+      <div class="row"><span>down</span><div class="step"><button data-step="rows,-1" aria-label="fewer down"><i class="less"></i></button><output id="rows"></output><button data-step="rows,1" aria-label="more down"><i class="more"></i></button></div></div>
+      <label class="row"><span>size</span><input type="range" id="r" min="10" max="46" step="0.5"></label>
+      <div class="row"><button id="clear">clear the board</button></div>
+    </section>
+    <section class="start">
+      <h2>start with</h2>
+      <div class="plates" id="plates"></div>
+    </section>
+    <p class="old"><a href="classic/index.html">the first a.hof</a></p>
+  </div></aside>
+
+  <button id="edit" aria-expanded="false" aria-controls="side">edit</button>
+
+  <p id="hint" aria-live="polite"></p>
 </main>
 <script src="app.js"></script>
 </body>

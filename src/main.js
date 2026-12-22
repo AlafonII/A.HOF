@@ -1,63 +1,112 @@
 import * as band from './band.js';
-import { SHEETS, PLATES, plate, weave, cord, makePegs } from './compose.js';
+import { SHEETS, PLATES, PITCH, plate, weave, cord } from './compose.js';
 import { paintArt, paintPegs, itemsOf } from './print.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
 import * as sound from './sound.js';
 import { save } from './export.js';
 
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
-const app = $('#app'), pc = $('#print'), sc = $('#stage'), px = pc.getContext('2d');
+const app = $('#app'), pc = $('#print'), sc = $('#stage'), oc = $('#over'), px = pc.getContext('2d'), ox = oc.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const query = new URLSearchParams(location.search);
-const small = () => innerWidth < 900;
+const small = () => innerWidth < 900 || innerHeight < 520;
 
 /* ---- state ---- */
 const S = {
   doc: null, at: 0, mat: 'print', tool: 'draw', sel: null,
   next: { ink: 0, w: 26, style: 'line', neg: false, echo: 0 },
-  live: null, ghosts: [], tasks: [], hot: new Set(), play: null, tempo: 1, shape: 0,
+  live: null, ghosts: [], tasks: [], hot: new Set(), play: null, tempo: 1, shape: 0, path: [], key: null, touched: false, later: null,
 };
 const B = () => S.doc.boards[S.at];
 const view = { k: 1, cx: 0, cy: 0, ox: 0, oy: 0, w: 1, h: 1 };
-const look = { rise: 0, lit: 0, px: 0, py: 0, tx: 0, ty: 0, spin: 0, lean: 0 };
+const look = { rise: 0, lit: 0, px: 0, py: 0, tx: 0, ty: 0, spin: 0, lean: 0, zoom: 1, dx: 0, dy: 0 };
 let stage = null, stageLoading = null, dpr = 1, dirty = true, geo = true, fit = true, lastMove = performance.now();
 
 /* ---- undo: every step is the drawing itself, as text ---- */
-let past = [], future = [], now = '';
+let past = [], future = [], now = '', nowAt = 0;
 function commit() {
+  clearTimeout(timer);
   const t = encode(S.doc);
   if (t === now) return;
-  if (now) past.push([now, S.at]);
+  mine();
+  if (now) past.push([now, nowAt]);
   if (past.length > 200) past.shift();
-  future = []; now = t; ui(); touch();
-  try { localStorage.setItem('ahof', S.mat[0] + '|' + t); } catch { /* private window */ }
+  future = []; now = t; nowAt = S.at; keep(); ui(); touch();
 }
+// a drawing opened from a link is only kept once it is changed
+const keep = () => { if (S.guest) return; try { localStorage.setItem('ahof', S.mat[0] + '|' + now); } catch { /* private window */ } };
+const mine = () => { if (!S.guest) return; S.guest = false; if (location.hash) history.replaceState(null, '', location.pathname + location.search); };
 function step(from, to) {
+  if (hold) return;
+  settle(); stop(); commit();
   if (!from.length) return;
-  settle(); stop();
-  to.push([now, S.at]);
+  mine(); to.push([now, nowAt]);
   const [t, at] = from.pop();
-  now = t; S.doc = decode(t); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null;
-  fit = true; ui(); touch();
+  now = t; nowAt = at; S.doc = decode(t); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null;
+  fit = true; keep(); ui(); touch();
 }
 const touch = () => { dirty = geo = true; };
 
 /* ---- fitting the board into the free part of the window ---- */
-function frameView() {
-  const sheet = small() && app.classList.contains('editing');
-  const w = innerWidth, h = Math.round(innerHeight * (sheet ? 0.46 : 1));
-  pc.style.height = sc.style.height = h + 'px';
-  dpr = Math.min(2, devicePixelRatio || 1);
-  if (pc.width !== Math.round(w * dpr) || pc.height !== Math.round(h * dpr)) { pc.width = Math.round(w * dpr); pc.height = Math.round(h * dpr); if (stage) stage.resize(w, h, dpr); }
-  const bare = app.classList.contains('bare');
-  const pad = bare ? [0.05 * h, 0.05 * w, 0.05 * h, 0.05 * w] : small() ? [98, 10, sheet ? 10 : 132, 10] : h < 520 ? [62, 230, 70, 20] : [70, 246, 92, Math.max(186, w * 0.145)];
-  const P = B().pegs;
+/* the free rectangle: [top, right, bottom, left] taken by the interface */
+function margins(w, h, sheet) {
+  if (app.classList.contains('bare')) return [h * 0.05, w * 0.05, h * 0.05, w * 0.05];
+  if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? 316 : 132, 34, 176];
+  if (small()) return sheet ? [54, 10, 8, 10] : [58, 10, 186, 10];
+  const side = w >= 1700 ? 330 : 264;
+  return [66, side, 96, Math.max(190, Math.min(side, w * 0.15))];
+}
+function bounds() {
+  const { cols, rows } = S.doc, P = B().pegs;
+  if (cols) return [0, 0, (cols - 1) * PITCH, (rows - 1) * PITCH];
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
   for (const g of P) { x0 = Math.min(x0, g.x); x1 = Math.max(x1, g.x); y0 = Math.min(y0, g.y); y1 = Math.max(y1, g.y); }
-  const m = 62, aw = Math.max(40, w - pad[1] - pad[3]), ah = Math.max(40, h - pad[0] - pad[2]);
-  Object.assign(view, { w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k: Math.min(aw / (x1 - x0 + 2 * m), ah / (y1 - y0 + 2 * m), 1.9), ox: pad[3] + aw / 2, oy: pad[0] + ah / 2 });
+  return [x0, y0, x1, y1];
 }
-const toBoard = (x, y) => (look.rise > 0.5 && stage ? stage.pick(x, y, hold ? hold.z : (stage.top || 0) * 0.55) || { x: 0, y: 0 } : { x: (x - view.ox) / view.k + view.cx, y: (y - view.oy) / view.k + view.cy });
+function frameView() {
+  const tight = small() && !(innerHeight < 520 && innerWidth > innerHeight), sheet = tight && app.classList.contains('editing');
+  const w = innerWidth, h = Math.round(innerHeight * (sheet ? 0.46 : 1));
+  pc.style.height = sc.style.height = oc.style.height = h + 'px';
+  dpr = Math.min(2, devicePixelRatio || 1);
+  if (pc.width !== Math.round(w * dpr) || pc.height !== Math.round(h * dpr)) { oc.width = pc.width = Math.round(w * dpr); oc.height = pc.height = Math.round(h * dpr); if (stage) stage.resize(w, h, dpr); }
+  const pad = margins(w, h, sheet), [x0, y0, x1, y1] = bounds();
+  let wide = 24, echo = 0; for (const c of B().cords) { if (c.style !== 'solid') wide = Math.max(wide, c.w); echo = Math.max(echo, c.echo); }
+  const m = B().r + wide / 2 + 6, L = m + echo * 11, D = m + echo * 13, aw = Math.max(40, w - pad[1] - pad[3]), ah = Math.max(40, h - pad[0] - pad[2]);
+  const k = Math.min(aw / (x1 - x0 + L + m), ah / (y1 - y0 + m + D), 2.1);
+  view.area = [pad[3], pad[0], aw, ah];
+  Object.assign(view, { w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k, ox: pad[3] + aw / 2 + ((L - m) / 2) * k, oy: pad[0] + ah / 2 - ((D - m) / 2) * k });
+  view.base = { k: view.k, ox: view.ox, oy: view.oy }; view.solid = null;
+  zoomed();
+}
+/* pinch, wheel and two-finger pan sit on top of the fitted view */
+function zoomed() {
+  const b = view.base; if (!b) return;
+  look.zoom = Math.max(1, Math.min(4, look.zoom)); if (look.zoom === 1) look.dx = look.dy = 0;
+  const lim = (look.zoom - 1) * 0.6; look.dx = Math.max(-view.w * lim, Math.min(view.w * lim, look.dx)); look.dy = Math.max(-view.h * lim, Math.min(view.h * lim, look.dy));
+  view.k = b.k * look.zoom; const [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2;
+  view.ox = mx + (b.ox - mx) * look.zoom + look.dx; view.oy = my + (b.oy - my) * look.zoom + look.dy; dirty = true;
+}
+function zoomAt(f, x, y) {
+  const z = Math.max(1, Math.min(4, look.zoom * f)), g = z / look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2;
+  look.dx = (x - mx) * (1 - g) + look.dx * g; look.dy = (y - my) * (1 - g) + look.dy * g; look.zoom = z; zoomed();
+}
+/* the standing board, scaled and shifted until its real outline fills the same rectangle */
+function fit3d(tilt) {
+  if (view.solid) return view.solid;
+  const [ax, ay, aw, ah] = view.area, [x0, y0, x1, y1] = bounds(), m = B().r + 16, top = Math.max(20, stage.top || 40), was = [stage.tilt, stage.rise];
+  const q = { k: view.base.k, ox: view.base.ox, oy: view.base.oy }; stage.tilt = tilt; stage.rise = 1;
+  for (let i = 0; i < 4; i++) {
+    Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy }, q); stage.aim();
+    let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+    for (const x of [x0 - m, x1 + m]) for (const y of [y0 - m, y1 + m]) for (const z of [0, top]) { const [u, v] = stage.project(x, y, z); a = Math.min(a, u); c = Math.max(c, u); b = Math.min(b, v); d = Math.max(d, v); }
+    const g = Math.min(aw / (c - a), ah / (d - b), 2.1 / q.k); q.ox += ax + aw / 2 - (a + c) / 2; q.oy += ay + ah / 2 - (b + d) / 2; q.k *= g;
+  }
+  [stage.tilt, stage.rise] = was;
+  return (view.solid = q);
+}
+const flatAt = (x, y) => ({ x: (x - view.ox) / view.k + view.cx, y: (y - view.oy) / view.k + view.cy });
+const toBoard = (x, y) => { const p = look.rise > 0.04 && stage && stage.pick(x, y, hold ? hold.z : (stage.top || 0) * 0.55); return p && Number.isFinite(p.x + p.y) ? p : flatAt(x, y); };
+const toScreen = (x, y, z) => (look.rise > 0.04 && stage ? stage.project(x, y, z ?? (stage.top || 0)) : [(x - view.cx) * view.k + view.ox, (y - view.cy) * view.k + view.oy]);
 
 /* ---- strings ---- */
 const omega = (L) => Math.PI * 2 * (7 + 900 / (L + 60));
@@ -92,9 +141,9 @@ function vibrate(dt) {
 const ampOf = (c) => { let a = 0; for (const n of c.nodes) if (n.v) a = Math.max(a, Math.hypot(n.v.x, n.v.u)); return a; };
 
 /* the pointer went from p to q: whatever it crossed, it plucks */
-function strum(p, q, t) {
+function strum(p, q, t, gentle) {
   const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
-  if (d < 0.5 || d > 600) return;
+  if (!(d >= (gentle ? 7 : 0.5) && d < 600)) return;
   for (const c of B().cords) {
     if (c.hide || c.style === 'solid' || c.closed === false || c.busy) continue;
     for (const s of band.outline(c.nodes, true, B().pegs)) {
@@ -105,8 +154,8 @@ function strum(p, q, t) {
       if (u < 0 || u > 1 || v < 0.02 || v > 0.98) continue;
       s.n.hit = t;
       const force = Math.min(1, d / 46), side = Math.sign(-Math.sin(s.th) * dx + Math.cos(s.th) * dy) || 1;
-      kick(s.n, s.L, 4 + force * 15, v, side);
-      sound.pluck(s.L, force, pan(q.x), S.mat);
+      kick(s.n, s.L, (4 + force * 15) * (gentle ? 0.35 : 1), v, side);
+      sound.pluck(s.L, force * (gentle ? 0.5 : 1), pan(q.x), S.mat);
     }
   }
 }
@@ -129,53 +178,75 @@ function cordAt(p, slop) {
       }
     }
     if (best) return best;
-    if (c.style === 'solid') { const P = new Path2D(); const segs = band.outline(c.nodes, true, B().pegs); if (segs.length) { segs.forEach((s, j) => { if (s.t === 'A') P.arc(s.x, s.y, s.r, s.a0, s.a0 + s.da, s.da < 0); else P.lineTo(s.x1, s.y1); }); px.setTransform(1, 0, 0, 1, 0, 0); if (px.isPointInPath(P, p.x, p.y)) return { c, n: null }; } }
+    if (c.style === 'solid') { const P = new Path2D(); const segs = band.outline(c.nodes, true, B().pegs); if (segs.length) { trace(P, segs); px.setTransform(1, 0, 0, 1, 0, 0); if (px.isPointInPath(P, p.x, p.y)) return { c, n: null }; } }
   }
   return null;
 }
 function pegAt(p) { const P = B().pegs; for (let i = 0; i < P.length; i++) if (!P[i].off && Math.hypot(p.x - P[i].x, p.y - P[i].y) < Math.max(14, P[i].r)) return i; return -1; }
 
 /* ---- letting a cord go: it snaps tight over a few frames, then rings ---- */
-function letGo(c, done) {
+function letGo(c, done, path) {
   c.busy = true;
-  const pegs = B().pegs;
-  const run = () => {
+  const b = B(), pegs = b.pegs;
+  S.tasks.push((dt = 0.016) => {
     let more = true;
-    for (let i = 0; i < 9 && more; i++) more = band.releaseStep(c.nodes, pegs);
+    for (let i = 0, n = Math.max(1, Math.round(dt * 540)); i < n && more; i++) more = band.releaseStep(c.nodes, pegs);
     touch();
     if (more) return true;
     c.busy = false;
-    if (!c.nodes.length) B().cords = B().cords.filter((q) => q !== c);
-    else ring(c, 13, 0.7);
+    // it went round nothing: hold on to the pegs it started and ended at
+    if (!c.nodes.length && path && Math.max(...path.map((p) => Math.hypot(p.x - path[0].x, p.y - path[0].y))) > 60) rescue(c, path, pegs);
+    if (c.neg && c.nodes.length && !cutsSomething(c, b)) { c.nodes = []; hint('nothing there to cut', 2600); }
+    if (!c.nodes.length) b.cords = b.cords.filter((q) => q !== c);
+    else ring(c, 17, 0.7);
     done && done();
     return false;
-  };
-  S.tasks.push(run);
+  });
 }
+function rescue(c, path, pegs) {
+  const near = (p) => { let best = -1, d = 95; pegs.forEach((g, i) => { if (g.off) return; const e = Math.hypot(p.x - g.x, p.y - g.y); if (e < d) { d = e; best = i; } }); return best; };
+  const a = near(path[0]), z = near(path[path.length - 1]), list = [a, z].filter((p) => p >= 0);
+  if (list.length) c.nodes = band.around(list, pegs);
+}
+function cutsSomething(c, b) {
+  const poly = band.outline(c.nodes, true, b.pegs), i = b.cords.indexOf(c), P = new Path2D(); trace(P, poly);
+  px.setTransform(1, 0, 0, 1, 0, 0);
+  return b.cords.slice(0, i).some((q) => {
+    const segs = band.outline(q.nodes, true, b.pegs); if (q.neg || !segs.length) return false;
+    const Q = new Path2D(); trace(Q, segs);
+    const pts = (L) => L.flatMap((s) => (s.t === 'L' ? [0.2, 0.5, 0.8].map((t) => [s.x0 + (s.x1 - s.x0) * t, s.y0 + (s.y1 - s.y0) * t]) : [[s.x + s.r * Math.cos(s.a0 + s.da / 2), s.y + s.r * Math.sin(s.a0 + s.da / 2)]]));
+    return pts(segs).some(([x, y]) => px.isPointInPath(P, x, y)) || (q.style === 'solid' && pts(poly).some(([x, y]) => px.isPointInPath(Q, x, y)));
+  });
+}
+const trace = (P, segs) => { segs.forEach((s) => { if (s.t === 'A') P.arc(s.x, s.y, s.r, s.a0, s.a0 + s.da, s.da < 0); else { P.lineTo(s.x0, s.y0); P.lineTo(s.x1, s.y1); } }); P.closePath(); };
 /* finish anything still moving, at once */
 function settle() {
   if (S.live) { const c = S.live; S.live = null; if (c.closed === false) B().cords = B().cords.filter((q) => q !== c); }
-  for (let g = 0; S.tasks.length && g < 5000; g++) S.tasks = S.tasks.filter((t) => t());
+  for (let g = 0; S.tasks.length && g < 5000; g++) { const run = S.tasks; S.tasks = []; const keepers = run.filter((t) => t()); S.tasks = [...keepers, ...S.tasks]; }
   S.ghosts = [];
   for (const b of S.doc.boards) for (const c of b.cords) c.part = undefined;
 }
 
 /* ---- pointer ---- */
-let hold = null, prev = null, touches = 0;
+let hold = null, prev = null;
 const at = (e) => ({ sx: e.clientX, sy: e.clientY, ...toBoard(e.clientX, e.clientY) });
+
+const fingers = new Map(); let pinch = null, tap = 0;
+const spread = () => { const [a, b] = [...fingers.values()]; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1 }; };
+const paperHit = (p) => { const [x0, y0, x1, y1] = bounds(), m = 92; return p.x < x0 - m || p.y < y0 - m || p.x > x1 + m || p.y > y1 + m; };
 
 pc.addEventListener('pointerdown', (e) => {
   if (e.button > 0 && e.button !== 2) return;
-  closePops();
-  touches++;
-  if (touches > 1) { cancel(); return; }
+  closePops(); hands(); S.key = null; S.path = [];
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size > 1) { cancel(); pinch = fingers.size === 2 ? spread() : null; return; }
   stop();
   const p = at(e); prev = p; lastMove = performance.now();
   try { pc.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
   hold = { z: ((stage && stage.top) || 0) * 0.55, id: e.pointerId, p, x: e.clientX, y: e.clientY, far: false };
-  if (e.button === 2) { hold.kind = 'orbit'; return; }
+  if (e.button === 2 || (look.rise > 0.5 && S.tool !== 'pluck' && paperHit(p))) { hold.kind = 'orbit'; if (S.tool === 'move') pick(null); return; }
   if (S.tool === 'draw') {
-    settle();
+    settle(); hold.path = [p]; if (S.sel) pick(null);
     // never start exactly on a peg's centre: the side would be a coin toss
     const g = pegAt(p); let s = { x: p.x, y: p.y };
     if (g >= 0) { const q = B().pegs[g], d = Math.hypot(p.x - q.x, p.y - q.y), m = q.r * 0.3; if (d < m) s = d < 0.5 ? { x: q.x - m, y: q.y - m * 0.2 } : { x: q.x + ((p.x - q.x) / d) * m, y: q.y + ((p.y - q.y) / d) * m }; }
@@ -195,24 +266,30 @@ pc.addEventListener('pointerdown', (e) => {
 });
 
 pc.addEventListener('pointermove', (e) => {
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch && fingers.size === 2) {
+    const q = spread(); zoomAt(q.d / pinch.d, q.x, q.y);
+    if (look.rise > 0.5 && look.zoom < 1.05) turnBy(q.x - pinch.x, q.y - pinch.y); else { look.dx += q.x - pinch.x; look.dy += q.y - pinch.y; zoomed(); }
+    pinch = q; lastMove = performance.now(); return;
+  }
   lastMove = performance.now();
   look.tx = (e.clientX / view.w - 0.5) * 2; look.ty = (e.clientY / view.h - 0.5) * 2;
   if (!hold) {
-    if (e.pointerType === 'mouse') { const p = at(e); if (prev) strum(prev, p, lastMove); prev = p; }
+    if (e.pointerType === 'mouse') { const p = at(e); if (prev) strum(prev, p, lastMove, S.tool !== 'pluck'); prev = p; }
     dirty = true; return;
   }
   if (e.pointerId !== hold.id) return;
   if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 5) hold.far = true;
   const list = e.getCoalescedEvents ? e.getCoalescedEvents() : []; if (!list.length) list.push(e);
   if (hold.kind === 'orbit') {
-    look.spin = Math.max(-0.9, Math.min(0.9, look.spin + (e.clientX - prev.sx) * 0.004)); look.lean = Math.max(-0.62, Math.min(0.45, look.lean + (e.clientY - prev.sy) * -0.003));
+    turnBy(e.clientX - prev.sx, e.clientY - prev.sy);
     prev = { sx: e.clientX, sy: e.clientY }; dirty = true; return;
   }
   for (const q of list) {
     const p = at(q);
     if (hold.kind === 'draw' && hold.far) {
       const c = hold.c; if (!B().cords.includes(c)) { B().cords.push(c); hint(''); }
-      const n = c.nodes.length; band.moveFree(c.nodes, false, hold.end, p.x, p.y, B().pegs);
+      hold.path.push(p); const n = c.nodes.length; band.moveFree(c.nodes, false, hold.end, p.x, p.y, B().pegs);
       if (c.nodes.length > n) { sound.pluck(90, 0.12, pan(p.x), 'print'); if (e.pointerType === 'touch' && navigator.vibrate) navigator.vibrate(6); }
       S.hot = new Set(c.nodes.filter((k) => k.p >= 0).map((k) => k.p)); touch();
     } else if (hold.kind === 'peg' && hold.far) { movePeg(hold.g, p.x + hold.dx, p.y + hold.dy); touch(); }
@@ -223,6 +300,10 @@ pc.addEventListener('pointermove', (e) => {
     prev = p;
   }
 });
+
+function turnBy(dx, dy) { look.spin = Math.max(-1.1, Math.min(1.1, look.spin + dx * 0.004)); look.lean = Math.max(-0.5, Math.min(0.5, look.lean - dy * 0.003)); dirty = true; }
+/* back to the view it started with */
+function straighten() { const a = { ...look }, t0 = performance.now(); S.tasks.push(() => { const u = calm.matches ? 1 : Math.min(1, (performance.now() - t0) / 420), e = 1 - (1 - u) ** 3; for (const k of ['spin', 'lean', 'dx', 'dy']) look[k] = a[k] * (1 - e); look.zoom = 1 + (a.zoom - 1) * (1 - e); zoomed(); return u < 1; }); }
 
 function grab(p) {
   const { c, n, on, f } = hold.hit; if (!n || c.busy) { hold.hit.n = null; return; }
@@ -240,7 +321,8 @@ function grab(p) {
 }
 
 function movePeg(i, x, y) {
-  const P = B().pegs, g = P[i];
+  const P = B().pegs, g = P[i], [x0, y0, x1, y1] = bounds(), out = S.doc.cols ? 45 : 200;
+  x = Math.max(x0 - out, Math.min(x1 + out, x)); y = Math.max(y0 - out, Math.min(y1 + out, y));
   for (let guard = 0; guard < 400; guard++) {
     const dx = x - g.x, dy = y - g.y, L = Math.hypot(dx, dy); if (L < 0.05) break;
     const k = Math.min(1, 3 / L); let nx = g.x + dx * k, ny = g.y + dy * k;
@@ -254,20 +336,22 @@ function movePeg(i, x, y) {
 }
 
 function release(e) {
-  touches = Math.max(0, touches - 1);
+  fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null;
   if (!hold || e.pointerId !== hold.id) return;
   const h = hold; hold = null; app.classList.remove('held'); S.hot = new Set();
+  if (!h.far && e.type === 'pointerup') { const t = performance.now(); if (t - tap < 320 && h.kind === 'orbit') straighten(); tap = t; }
+  if (S.want) { const m = S.want; S.want = null; setMat(m); }
   if (h.kind === 'draw') {
     const c = h.c; S.live = null;
     if (!h.far) { const hit = cordAt(h.p, 6 / view.k); pick(hit && hit.c); if (hit) ring(hit.c, 6, 0.4); touch(); return; }
     c.busy = true;
     // the loose end runs home, then the whole cord snaps tight
     const a = c.nodes[0], b = h.end;
-    S.tasks.push(() => {
-      const d = Math.hypot(a.x - b.x, a.y - b.y), s = Math.max(26, d * 0.24); touch();
+    S.tasks.push((dt = 0.016) => {
+      const d = Math.hypot(a.x - b.x, a.y - b.y), s = Math.max(1560 * dt, d * (1 - Math.exp(-dt * 17))); touch();
       if (d > s) { band.moveFree(c.nodes, false, b, b.x + ((a.x - b.x) / d) * s, b.y + ((a.y - b.y) / d) * s, B().pegs); return true; }
       band.close(c.nodes, B().pegs); c.closed = undefined;
-      letGo(c, commit); return false;
+      letGo(c, commit, h.path); return false;
     });
   } else if (h.kind === 'peg') {
     if (h.far) { for (const c of B().cords) if (c.nodes.some((n) => n.p === h.g)) ring(c, 7, 0.4); commit(); }
@@ -280,15 +364,16 @@ function release(e) {
 function cancel() {
   if (!hold) return;
   const h = hold; hold = null; S.hot = new Set(); app.classList.remove('held');
-  if (h.kind === 'draw') { B().cords = B().cords.filter((c) => c !== h.c); S.live = null; }
-  if (h.kind === 'cord' && h.f) letGo(h.hit.c, commit);
-  if (h.kind === 'peg' && h.far) commit();
+  S.live = null; S.want = null;
+  // put everything back as it was
+  if (h.far && (h.kind === 'draw' || h.kind === 'cord' || h.kind === 'peg')) { const at = S.at; S.doc = decode(now); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null; ui(); }
   touch();
 }
 pc.addEventListener('pointerup', release);
-pc.addEventListener('pointercancel', (e) => { touches = Math.max(0, touches - 1); if (hold && e.pointerId === hold.id) cancel(); });
+pc.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); if (fingers.size < 2) pinch = null; if (hold && e.pointerId === hold.id) cancel(); });
 pc.addEventListener('pointerleave', () => { if (!hold) prev = null; });
 pc.addEventListener('contextmenu', (e) => e.preventDefault());
+pc.addEventListener('wheel', (e) => { e.preventDefault(); hands(); zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY); lastMove = performance.now(); }, { passive: false });
 
 pc.addEventListener('dblclick', (e) => {
   if (S.tool !== 'move') return;
@@ -311,13 +396,12 @@ pc.addEventListener('dblclick', (e) => {
 });
 
 /* ---- bringing in a whole new drawing: the old one unravels, the new one weaves itself ---- */
-function enter(doc, mat) {
-  if (S.doc) { settle(); stop(); }
+function enter(doc, auto) {
+  hint(''); if (S.doc) { settle(); stop(); }
   if (S.doc && !calm.matches) S.ghosts = itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1 }));
-  S.doc = doc; S.at = 0; S.sel = null; fit = true;
-  if (mat) setMat(mat);
+  S.doc = doc; S.at = 0; S.sel = null; fit = true; look.zoom = 1;
   weaveIn();
-  if (doc.boards.length > 1) S.tasks.push(waitThen(1500, play));
+  if (auto && doc.boards.length > 1 && !calm.matches) S.later = setTimeout(play, 1500);
 }
 function weaveIn() {
   if (calm.matches) return touch();
@@ -334,7 +418,6 @@ function weaveIn() {
     touch(); return more;
   });
 }
-const waitThen = (ms, fn) => { const t0 = performance.now(); return () => { if (performance.now() - t0 < ms) return true; fn(); return false; }; };
 
 /* ---- boards ---- */
 function play() {
@@ -342,13 +425,13 @@ function play() {
   settle(); pick(null);
   S.play = { i: S.at, t0: performance.now(), m: null }; ui();
 }
-function stop() { if (!S.play) return; S.at = S.play.i; S.play = null; ui(); touch(); }
+function stop() { clearTimeout(S.later); if (!S.play) return; S.at = S.play.i; S.play = null; ui(); touch(); }
 function playing(t) {
   const p = S.play, n = S.doc.boards.length, still = 520 / S.tempo, go = 780 / S.tempo;
   let e = t - p.t0;
-  if (e > still + go) { p.i = (p.i + 1) % n; p.t0 = t; p.m = null; e = 0; if (sound.on) { const s = itemsOf(S.doc.boards[p.i]).flatMap((i) => i.segs).filter((q) => q.t === 'L').sort((a, b) => b.L - a.L); s.slice(0, 3).forEach((q, k) => sound.pluck(q.L, 0.5, 0, S.mat, k * 0.05)); } S.at = p.i; marks(); }
+  if (e > still + go) { p.i = (p.i + 1) % n; p.t0 = t; p.m = null; e = 0; if (sound.on) { const s = itemsOf(S.doc.boards[p.i]).flatMap((i) => i.segs).filter((q) => q.t === 'L').sort((a, b) => b.L - a.L); s.slice(0, 3).forEach((q, k) => sound.pluck(q.L, 0.5, 0, S.mat, k * 0.05)); } S.at = p.i; }
   p.m ||= morph(S.doc.boards[p.i], S.doc.boards[(p.i + 1) % n], S.doc.sheet);
-  const u = Math.max(0, Math.min(1, (e - still) / go));
+  const u = Math.max(0, Math.min(1, (e - still) / go)); marks(u > 0 ? (p.i + 1) % n : p.i);
   return u === 0 ? null : p.m(u < 0.5 ? 16 * u ** 5 : 1 - (-2 * u + 2) ** 5 / 2);
 }
 
@@ -371,7 +454,7 @@ function tick(t) {
   if (document.hidden) { last = t; return; }
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (fit) { frameView(); fit = false; touch(); }
-  if (S.tasks.length) { const run = S.tasks; S.tasks = []; const keep = run.filter((f) => f()); S.tasks = [...keep, ...S.tasks]; }
+  if (S.tasks.length) { const run = S.tasks; S.tasks = []; const more = run.filter((f) => f(dt)); S.tasks = [...more, ...S.tasks]; }
   if (S.ghosts.length) { for (const g of S.ghosts) g.part = Math.max(0, g.part - dt * 3.4); S.ghosts = S.ghosts.filter((g) => g.part > 0.01); touch(); }
   if (vibrate(dt)) touch();
   if (S.play) touch();
@@ -399,11 +482,12 @@ function tick(t) {
 function draw(t) {
   const s = scene(t), flat = 1 - Math.min(1, Math.max(0, (look.rise - 0.02) / 0.2));
   if (stage && look.rise > 0) {
-    const up = look.rise, w = Math.max(0, (up - 0.15) / 0.85), tall = small() && view.h > view.w;
-    stage.tilt = [w * ((tall ? 0.44 : 0.5) + look.lean + look.py * -0.07), w * ((tall ? 0.1 : 0.2) + look.spin + look.px * 0.07)];
+    const up = look.rise, w = Math.max(0, (up - 0.15) / 0.85), tall = small() && view.h > view.w, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
+    if (stage.top === undefined) stage.stack(s.items, s.pegs);
+    const q = fit3d(base), z = look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2, mix = (a, b) => a + (b - a) * w;
+    stage.tilt = [w * (base[0] + look.lean + look.py * -0.07), w * (base[1] + look.spin + look.px * 0.07)];
     stage.rise = Math.max(0.04, up);
-    const lift = 1 - w * (tall ? 0.1 : 0.06);
-    Object.assign(stage.view, view, { k: view.k * lift, oy: view.oy + w * view.h * 0.012 });
+    Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy, k: mix(view.base.k, q.k) * z, ox: mx + (mix(view.base.ox, q.ox) - mx) * z + look.dx, oy: my + (mix(view.base.oy, q.oy) - my) * z + look.dy });
     stage.aim();
     if (geo || stage.lit !== look.lit) { stage.lit = look.lit; stage.set({ items: s.items, pegs: s.pegs, sheet: S.doc.sheet, hot: S.hot }); }
     stage.render();
@@ -411,13 +495,36 @@ function draw(t) {
   pc.style.opacity = flat;
   if (flat > 0) {
     px.setTransform(1, 0, 0, 1, 0, 0); px.fillStyle = SHEETS[S.doc.sheet].paper; px.fillRect(0, 0, pc.width, pc.height);
-    paintBoard(px, s, view, dpr, S.doc.sheet, 1, S.hot, S.sel);
+    paintBoard(px, s, view, dpr, S.doc.sheet, 1, S.hot);
   }
+  guides(s);
+}
+
+/* What the hand needs to see, over whichever material is showing: the picked cord,
+   the way home while pulling, the edge of a cut, the keyboard's place. */
+function guides(s) {
+  ox.setTransform(1, 0, 0, 1, 0, 0); ox.clearRect(0, 0, oc.width, oc.height);
+  const lines = [], dark = S.mat === 'light', ink = dark ? '#FAFCFD' : SHEETS[S.doc.sheet].ink, paper = dark ? '#08090A' : SHEETS[S.doc.sheet].paper;
+  const draw = (pts, shut) => { ox.beginPath(); pts.forEach((p, i) => ox[i ? 'lineTo' : 'moveTo'](p[0], p[1])); if (shut) ox.closePath(); };
+  const along = (c) => { const it = s.items.find((i) => i.c === c); if (!it || !it.segs.length) return null; const P = []; for (const q of it.segs) { if (q.t === 'A') { const n = Math.max(2, Math.ceil(Math.abs(q.da) / 0.15)); for (let i = 0; i < n; i++) { const a = q.a0 + (q.da * i) / n; P.push([q.x + q.r * Math.cos(a), q.y + q.r * Math.sin(a)]); } } else P.push([q.x0, q.y0], [q.x1, q.y1]); } return P.map(([x, y], i) => toScreen(x, y, it.Z ? it.Z[Math.min(it.Z.length - 1, Math.round((i / P.length) * it.Z.length))] + c.w * 0.4 : (it.z || 0) + (it.th || 0))); };
+  if (S.sel) { const p = along(S.sel); if (p) lines.push([p, true]); }
+  if (hold && hold.kind === 'draw' && hold.far && hold.c) {
+    const a = hold.c.nodes[0], b = hold.end; lines.push([[toScreen(a.x, a.y, 0), toScreen(b.x, b.y, 0)], false, 0.55]);
+    if (hold.c.neg) { const p = along(hold.c); if (p) lines.push([p, false]); }
+  }
+  if (S.key != null && document.activeElement === pc) {
+    const g = B().pegs[S.key], [x, y] = toScreen(g.x, g.y), P = S.path.map((i) => toScreen(B().pegs[i].x, B().pegs[i].y));
+    if (P.length) lines.push([[...P, [x, y]], false]);
+    ox.setTransform(dpr, 0, 0, dpr, 0, 0); for (const [c, w] of [[paper, 7], [ink, 3]]) { ox.beginPath(); ox.arc(x, y, Math.max(11, g.r * view.k * 0.5), 0, 7); ox.strokeStyle = c; ox.lineWidth = w; ox.stroke(); }
+  }
+  ox.setTransform(dpr, 0, 0, dpr, 0, 0); ox.lineJoin = 'round';
+  for (const [p, shut, a = 1] of lines) { ox.globalAlpha = a; draw(p, shut); ox.setLineDash([]); ox.lineWidth = 3.4; ox.strokeStyle = paper; ox.stroke(); ox.setLineDash([6, 5]); ox.lineWidth = 1.8; ox.strokeStyle = ink; ox.stroke(); }
+  ox.setLineDash([]); ox.globalAlpha = 1;
 }
 
 /* art goes on its own layer so a cut opens onto the paper, not through it */
 const layer = document.createElement('canvas');
-export function paintBoard(ctx, s, v, scale, sheet, pegs, hot, sel) {
+export function paintBoard(ctx, s, v, scale, sheet, pegs, hot) {
   const w = ctx.canvas.width, h = ctx.canvas.height;
   const cuts = s.items.some((i) => i.c.neg);
   let a = ctx;
@@ -426,10 +533,6 @@ export function paintBoard(ctx, s, v, scale, sheet, pegs, hot, sel) {
   if (pegs) { ctx.setTransform(...m); paintPegs(ctx, s.pegs, SHEETS[sheet].ink, 0.75 * pegs, hot, 1 / v.k); }
   a.setTransform(...m); paintArt(a, s.items, sheet);
   if (cuts) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = SHEETS[sheet].blend; ctx.drawImage(layer, 0, 0); ctx.globalCompositeOperation = 'source-over'; }
-  if (sel) {
-    const it = s.items.find((i) => i.c === sel);
-    if (it) { ctx.setTransform(...m); ctx.beginPath(); it.segs.forEach((q) => { if (q.t === 'A') ctx.arc(q.x, q.y, q.r, q.a0, q.a0 + q.da, q.da < 0); else ctx.lineTo(q.x1, q.y1); }); ctx.closePath(); ctx.setLineDash([5 / v.k, 5 / v.k]); ctx.lineWidth = 2 / v.k; ctx.strokeStyle = SHEETS[sheet].paper; ctx.stroke(); ctx.lineDashOffset = 5 / v.k; ctx.strokeStyle = SHEETS[sheet].ink; ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0; }
-  }
 }
 
 /* ---- material ---- */
@@ -443,7 +546,8 @@ export function need3d() {
   return stageLoading;
 }
 function setMat(m) {
-  const was = S.mat; S.mat = m; ui(); colours();
+  if (hold && hold.kind !== 'orbit') { S.want = m; return; }
+  const was = S.mat; S.mat = m; keep(); ui(); colours();
   if (m === 'print') { aimAt('rise', 0, 900); aimAt('lit', 0, 400); return; }
   need3d().then(() => {
     if (S.mat !== m) return;
@@ -451,6 +555,7 @@ function setMat(m) {
     aimAt('lit', m === 'light' ? 1 : 0, m === 'light' ? 1000 : 500);
     if (m === 'light') go.lit.t0 += was === 'print' && look.rise < 1 && !calm.matches ? 750 : 0;
     colours(); touch();
+    if (S.touched && !S.told) { S.told = true; hint('drag the paper to turn it', 3600); }
   }).catch(() => { S.mat = 'print'; ui(); colours(); hint('no 3d on this device'); });
 }
 function colours() {
@@ -463,8 +568,8 @@ function colours() {
 const target = () => S.sel || S.next;
 function pick(c) { S.sel = c || null; ui(); touch(); }
 function change(o) {
-  const c = target(); Object.assign(c, o); Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
-  ui(); touch(); if (S.sel) later();
+  const c = target(); S.want = null; Object.assign(c, o); Object.assign(S.next, { ink: c.ink, w: c.w, style: c.style, neg: c.neg, echo: c.echo });
+  ui(); touch(); if (S.sel) { if ('w' in o) later(); else commit(); }
 }
 let timer; const later = () => { clearTimeout(timer); timer = setTimeout(commit, 350); };
 const press = (el, on) => el.setAttribute('aria-pressed', on);
@@ -473,17 +578,16 @@ function ui() {
   if (!S.doc) return;
   const c = target(), s = SHEETS[S.doc.sheet];
   $('#who').textContent = S.sel ? 'this cord' : 'next cord';
-  $('#sel').hidden = !S.sel;
+  for (const k of ['#front', '#back', '#del']) $(k).disabled = !S.sel;
   $$('[data-tool]').forEach((b) => press(b, b.dataset.tool === S.tool)); app.dataset.t = S.tool;
   $$('[data-mat]').forEach((b) => press(b, b.dataset.mat === S.mat));
-  $$('#inks button').forEach((b, i) => { b.firstChild.style.setProperty('--c', s.inks[i]); press(b, c.ink === i && !c.neg); });
+  $$('#inks button').forEach((b, i) => { b.firstChild.style.setProperty('--c', s.inks[i]); press(b, c.ink === i && !c.neg); b.setAttribute('aria-label', s.names[i]); });
   $$('#styles button').forEach((b) => press(b, b.dataset.style === (c.neg ? 'cut' : c.style)));
   $$('#echo button').forEach((b) => press(b, +b.dataset.n === c.echo));
   $$('#papers button').forEach((b) => press(b, b.dataset.sheet === S.doc.sheet));
   $$('#shape button').forEach((b) => press(b, +b.dataset.shape === S.shape));
   $('#w').value = c.w; $('#r').value = B().r; $('#cols').textContent = S.doc.cols || '·'; $('#rows').textContent = S.doc.rows || '·';
   $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
-  $$('.anim').forEach((b) => (b.hidden = S.doc.boards.length < 2));
   strip();
 }
 function thumb(cv, b, sheet) {
@@ -493,24 +597,28 @@ function thumb(cv, b, sheet) {
   paintBoard(x, { items: itemsOf(b), pegs: b.pegs }, { k: n / (Math.max(x1 - x0, y1 - y0) + 130), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: n / 2, oy: n / 2 }, 1, sheet, 0);
 }
 function strip() {
-  const w = $('#boards'), many = S.doc.boards.length > 1; w.textContent = '';
+  const w = $('#boards'), k = $('#boardkeys'), many = S.doc.boards.length > 1, focus = document.activeElement?.closest?.('.foot') && document.activeElement.getAttribute('aria-label'), was = w.scrollLeft;
+  w.textContent = k.textContent = ''; w.hidden = !many;
   if (many) S.doc.boards.forEach((b, i) => {
     const e = document.createElement('button'); e.className = 'b'; e.setAttribute('aria-label', 'board ' + (i + 1)); press(e, i === S.at);
     const c = document.createElement('canvas'); c.width = c.height = 92; thumb(c, b, S.doc.sheet); e.append(c); e.onclick = () => turn(i); w.append(e);
   });
-  const add = (t, f, l) => { const e = document.createElement('button'); e.className = 't'; e.textContent = t; if (l) e.setAttribute('aria-label', l); e.onclick = f; w.append(e); };
-  if (S.doc.boards.length < 12) add(many ? '+' : '+ board', () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; commit(); }, many ? 'add a board' : null);
-  if (many) { add('−', () => { settle(); stop(); S.doc.boards.splice(S.at, 1); S.at = Math.max(0, S.at - 1); S.sel = null; commit(); }, 'remove this board'); add(S.play ? 'stop' : 'play', () => (S.play ? stop() : play())); }
+  const add = (t, f, l) => { const e = document.createElement('button'); e.className = 't'; if (t === '-') e.innerHTML = '<i class="less"></i>'; else e.textContent = t; e.setAttribute('aria-label', l || t); e.onclick = f; k.append(e); };
+  if (S.doc.boards.length < 12) add(many ? '+' : '+ board', () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; commit(); hint('the same drawing. change it, then press play', 4200); }, 'add a board');
+  if (many) { add('-', () => { settle(); stop(); S.doc.boards.splice(S.at, 1); S.at = Math.max(0, S.at - 1); S.sel = null; commit(); }, 'remove this board'); add(S.play ? 'stop' : 'play', () => (S.play ? stop() : play())); }
+  w.scrollLeft = was; const a = w.children[S.at]; if (a && (a.offsetLeft < w.scrollLeft || a.offsetLeft + 50 > w.scrollLeft + w.clientWidth)) w.scrollLeft = a.offsetLeft - 20;
+  if (focus) [...w.children, ...k.children].find((e) => e.getAttribute('aria-label') === focus || (focus === 'play' && e.textContent === 'stop'))?.focus();
 }
-const marks = () => $$('#boards .b').forEach((e, i) => press(e, i === S.at));
+const marks = (k) => $$('#boards .b').forEach((e, i) => press(e, i === k));
 function turn(i) { settle(); stop(); S.at = i; S.sel = null; fit = true; ui(); touch(); }
 
+/* every peg grows in proportion, and stops when it is about to touch another */
 function setSize(r) {
-  settle(); const b = B(); let lim = 46;
-  for (let i = 0; i < b.pegs.length; i++) for (let j = i + 1; j < b.pegs.length; j++) if (!b.pegs[i].off && !b.pegs[j].off) lim = Math.min(lim, Math.hypot(b.pegs[i].x - b.pegs[j].x, b.pegs[i].y - b.pegs[j].y) / 2 - 2.5);
-  r = Math.min(r, lim);
-  while (Math.abs(b.r - r) > 0.01) { b.r += Math.max(-1.5, Math.min(1.5, r - b.r)); for (const g of b.pegs) g.r = b.r; for (const c of b.cords) band.solve(c.nodes, true, b.pegs); }
-  touch(); later();
+  settle(); const b = B(), P = b.pegs, f = r / b.r, goal = P.map((g) => g.r * f);
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (!P[i].off && !P[j].off) { const room = Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) - 5, sum = goal[i] + goal[j]; if (sum > room) { goal[i] *= room / sum; goal[j] *= room / sum; } }
+  const from = P.map((g) => g.r), n = Math.ceil(Math.max(...P.map((g, i) => Math.abs(goal[i] - g.r))) / 1.5) || 1;
+  for (let k = 1; k <= n; k++) { P.forEach((g, i) => (g.r = from[i] + ((goal[i] - from[i]) * k) / n)); for (const c of b.cords) band.solve(c.nodes, true, P); }
+  b.r = r; touch(); later();
 }
 function grow(k, d) {
   settle(); stop(); let { cols, rows } = S.doc; if (!cols) cols = rows = 5;
@@ -524,7 +632,6 @@ function reweave() {
   const b = B(), { cols, rows } = S.doc; if (!cols) return;
   const old = itemsOf(b).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1 }));
   const n = S.next, solid = n.style === 'solid';
-  b.pegs = makePegs(cols, rows, b.r);
   const c0 = Math.floor(Math.random() * 5);
   const area = cols * rows, count = solid ? 3 : Math.max(2, Math.min(6, Math.round(area / 8)));
   b.cords = weave(b, cols, rows, { n: count, w: n.w, style: n.style, echo: n.echo, bulk: solid ? 0.8 : 0.12, inks: Array.from({ length: count }, (_, i) => (c0 + i) % (S.doc.sheet === 'white' ? 5 : S.doc.sheet === 'black' ? 4 : 5)) });
@@ -532,23 +639,31 @@ function reweave() {
 }
 function usePlate(i) {
   last_plate = i; const p = PLATES[i];
-  enter(plate(p, small() && innerHeight > innerWidth));
+  enter(plate(p, small() && innerHeight > innerWidth), true);
   Object.assign(S.next, { ink: p.inks[0], w: p.w || 26, style: p.style || 'line', neg: false, echo: p.echo || 0 });
   colours(); commit(); ui(); hint('');
 }
 function clear() { settle(); stop(); S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1 })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
 function drop() { if (!S.sel) return; const c = S.sel; settle(); B().cords = B().cords.filter((q) => q !== c); if (c.style !== 'solid' && c.nodes.length) S.ghosts.push({ ...itemsOf({ cords: [c], pegs: B().pegs })[0], part: 1 }); S.sel = null; commit(); }
 function shift(end) { if (!S.sel) return; const c = S.sel, L = B().cords.filter((q) => q !== c); if (end) L.push(c); else L.unshift(c); B().cords = L; commit(); }
-function setTool(t) { S.tool = t; if (t !== 'move') S.sel = null; ui(); touch(); }
+const TOLD = {};
+function setTool(t) {
+  S.tool = t; if (t !== 'move') S.sel = null; ui(); touch();
+  if (TOLD[t]) return; TOLD[t] = true;
+  if (t === 'move') hint('pull a cord, or push a peg', 3200);
+  if (t === 'pluck') hint(sound.on ? 'run across the cords' : 'run across the cords. better with sound', 3600);
+}
+/* a hand on the board: from here on nothing moves by itself */
+function hands() { S.touched = true; clearTimeout(S.later); }
 
 let hintT; export function hint(t, ms) { const h = $('#hint'); clearTimeout(hintT); if (t) h.textContent = t; h.classList.toggle('on', !!t); if (ms) hintT = setTimeout(() => h.classList.remove('on'), ms); }
-function closePops() { for (const [b, p] of [['#save', '#savebox'], ['#help', '#helpbox']]) { $(p).hidden = true; $(b).setAttribute('aria-expanded', false); } }
-function pop(b, p) { const open = $(p).hidden; closePops(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', open); }
+function closePops(back) { for (const [b, p] of [['#save', '#savebox'], ['#help', '#helpbox']]) { if (back && !$(p).hidden) $(b).focus(); $(p).hidden = true; $(b).setAttribute('aria-expanded', false); } app.classList.remove('popped'); }
+function pop(b, p) { const open = $(p).hidden; closePops(); $(p).hidden = !open; $(b).setAttribute('aria-expanded', open); app.classList.toggle('popped', open); if (open && $(b).matches(':focus-visible')) $(p).querySelector('button,a').focus(); }
 
 function build() {
-  $('#inks').innerHTML = SHEETS.white.inks.map((_, i) => `<button aria-label="ink ${i + 1}"><i></i></button>`).join('');
+  $('#inks').innerHTML = SHEETS.white.inks.map((_, i) => `<button><i></i></button>`).join('');
   $$('#inks button').forEach((b, i) => (b.onclick = () => change({ ink: i, neg: false })));
-  $('#papers').innerHTML = Object.entries(SHEETS).map(([k, s]) => `<button data-sheet="${k}" aria-label="${k}" style="--c:${s.paper}"></button>`).join('');
+  $('#papers').innerHTML = Object.entries(SHEETS).map(([k, s]) => `<button data-sheet="${k}" aria-label="${k === 'stone' ? 'grey' : k}" style="--c:${s.paper}"></button>`).join('');
   $$('#papers button').forEach((b) => (b.onclick = () => { S.doc.sheet = b.dataset.sheet; colours(); commit(); }));
   $$('#styles button').forEach((b) => (b.onclick = () => change(b.dataset.style === 'cut' ? { neg: true, style: 'solid' } : { neg: false, style: b.dataset.style })));
   $$('#echo button').forEach((b) => (b.onclick = () => change({ echo: +b.dataset.n })));
@@ -561,18 +676,22 @@ function build() {
   $('#undo').onclick = () => step(past, future); $('#redo').onclick = () => step(future, past);
   $('#front').onclick = () => shift(true); $('#back').onclick = () => shift(false); $('#del').onclick = drop;
   $('#clear').onclick = clear; $('#weave').onclick = reweave;
-  $('#sound').onclick = () => { const on = sound.toggle(); $('#sound').textContent = on ? 'sound on' : 'sound off'; press($('#sound'), on); if (on) { B().cords.forEach((c, i) => setTimeout(() => ring(c, 10, 0.7), i * 130)); hint('every cord is a string', 3200); } };
+  $('#sound').onclick = () => { const on = sound.toggle(); press($('#sound'), on); if (on) { B().cords.forEach((c, i) => setTimeout(() => ring(c, 10, 0.7), i * 130)); hint('every cord is a string', 3200); } };
   $('#save').onclick = () => pop('#save', '#savebox'); $('#help').onclick = () => pop('#help', '#helpbox');
   $('#edit').onclick = () => { const on = app.classList.toggle('editing'); $('#edit').textContent = on ? 'done' : 'edit'; $('#edit').setAttribute('aria-expanded', on); fit = true; };
   $$('[data-save]').forEach((b) => (b.onclick = () => doSave(b.dataset.save)));
   $('#file').onchange = async (e) => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    try { const o = JSON.parse(await f.text()); const doc = o.format === 'ahof-project' ? importClassic(o) : decode(JSON.stringify(o.ahof)); if (!doc.boards.length) throw 0; enter(doc, o.mat || 'print'); colours(); commit(); ui(); } catch { hint('that file is not an a.hof drawing', 3500); }
+    try { const o = JSON.parse(await f.text()); const doc = o.format === 'ahof-project' ? importClassic(o) : decode(JSON.stringify(o.ahof)); if (!doc.boards.length) throw 0; enter(doc); if (o.mat && o.mat !== S.mat) setMat(o.mat); colours(); commit(); ui(); } catch { hint('that is not an a.hof drawing', 3500); }
   };
   const P = $('#plates');
-  PLATES.forEach((p, i) => { const b = document.createElement('button'); b.setAttribute('aria-label', p.id); const c = document.createElement('canvas'); c.width = c.height = 120; const d = plate(p); thumb(c, d.boards[0], d.sheet); b.append(c); b.onclick = () => usePlate(i); P.append(b); });
+  PLATES.forEach((p, i) => { const b = document.createElement('button'); b.setAttribute('aria-label', p.name); const c = document.createElement('canvas'); c.width = c.height = 160; const d = plate(p, small() && innerHeight > innerWidth); thumb(c, d.boards[0], d.sheet); b.append(c); b.onclick = () => usePlate(i); P.append(b); });
 
+  // a mouse click leaves no focus behind, so space keeps meaning play
+  document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help')) closePops(); } });
   addEventListener('keydown', (e) => {
+    hands();
+    if (document.activeElement === pc && onBoard(e)) { e.preventDefault(); return; }
     if (e.target.matches?.('input[type=range]') && e.key.startsWith('Arrow')) return;
     const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey;
     if (k === 'z') { e.preventDefault(); return e.shiftKey ? step(future, past) : step(past, future); }
@@ -580,40 +699,69 @@ function build() {
     if (k === ' ' && e.target.matches?.('button')) return;
     const f = { d: () => setTool('draw'), m: () => setTool('move'), k: () => setTool('pluck'), 1: () => setMat('print'), 2: () => setMat('cord'), 3: () => setMat('light'), w: reweave,
       '[': () => change({ w: Math.max(4, target().w - 2) }), ']': () => change({ w: Math.min(70, target().w + 2) }), ',': () => turn((S.at - 1 + S.doc.boards.length) % S.doc.boards.length), '.': () => turn((S.at + 1) % S.doc.boards.length),
-      ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, h: () => { app.classList.toggle('bare'); fit = true; }, escape: () => { closePops(); cancel(); if (app.classList.contains('bare')) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
+      ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, h: () => { app.classList.toggle('bare'); fit = true; }, escape: () => { const o = app.classList.contains('popped'); closePops(true); if (o) return; cancel(); S.path = []; if (app.classList.contains('bare')) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
     if (f) { e.preventDefault(); f(); }
   });
   addEventListener('resize', () => { fit = true; dirty = true; });
+  addEventListener('hashchange', openLink);
+}
+
+/* drawing by keyboard: arrows walk the pegs, enter picks them up, enter on the first one closes */
+function onBoard(e) {
+  const P = B().pegs, dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (dir) {
+    const g = P[S.key ?? P.findIndex((q) => !q.off)]; let best = S.key ?? P.indexOf(g), d = 1e9;
+    if (S.key != null) P.forEach((q, i) => { if (q.off || q === g) return; const x = q.x - g.x, y = q.y - g.y, f = x * dir[0] + y * dir[1], s = Math.abs(x * dir[1]) + Math.abs(y * dir[0]); if (f > 8 && f + s * 2.4 < d) { d = f + s * 2.4; best = i; } });
+    S.key = best; dirty = true; if (S.path.length === 0) hint('enter picks up a peg', 2600); return true;
+  }
+  if (e.key !== 'Enter' || S.key == null) return false;
+  if (S.path.length && (S.path[0] === S.key || S.path[S.path.length - 1] === S.key)) {
+    settle(); const c = cord(band.around(S.path, P), { ...S.next }); S.path = []; if (c.neg) c.style = 'solid';
+    B().cords.push(c); if (c.neg && !cutsSomething(c, B())) { B().cords.pop(); hint('nothing there to cut', 2600); } else { ring(c, 17, 0.7); hint(''); commit(); }
+  } else { S.path.push(S.key); hint(S.path.length === 1 ? 'keep going. enter twice to close' : '', 3000); }
+  dirty = true; return true;
 }
 
 async function doSave(kind) {
   closePops(); settle();
   if (kind === 'open') return $('#file').click();
   if (kind === 'link') {
-    const url = location.href.split('#')[0] + '#' + toHash(S.doc, S.mat); history.replaceState(null, '', url);
-    try { await navigator.clipboard.writeText(url); hint('link copied', 2200); } catch { hint('the link is in the address bar', 3000); }
+    const url = location.href.split(/[?#]/)[0] + '#' + toHash(S.doc, S.mat);
+    try { await navigator.clipboard.writeText(url); hint('link copied', 2200); } catch { prompt('copy this link', url); }
     return;
   }
-  const was = S.at; stop();
-  try { await save(kind, { S, view, look, need3d, hint, paintBoard }); } catch (e) { console.error(e); hint('that did not save. try again?', 3000); }
-  S.at = was; fit = true; if (stage) stage.resize(view.w, view.h, dpr); touch();
+  stop();
+  try { const said = await save(kind, { S, look, hint, paintBoard, need3d }); if (said) hint(said, 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
+  touch();
+}
+
+/* A shared drawing opens as one more step, so undo brings your own back. */
+function openLink() {
+  if (location.hash.length < 4) return false;
+  let h; try { h = fromHash(location.hash.slice(1)); } catch { hint('that link is broken', 3000); return false; }
+  const own = S.doc ? now : saved && encode(saved.doc);
+  S.guest = true; enter(h.doc); if (own) past.push([own, nowAt]); now = encode(S.doc); nowAt = 0; future = [];
+  if (S.mat !== h.mat) setTimeout(() => S.touched || setMat(h.mat), calm.matches ? 0 : 900);
+  colours(); ui(); return true;
 }
 
 /* ---- start ---- */
 build();
 let saved = null, first = true;
 try { const t = localStorage.getItem('ahof'); if (t) saved = { mat: { p: 'print', c: 'cord', l: 'light' }[t[0]], doc: decode(t.slice(2)) }; } catch { /* start fresh */ }
-try { if (location.hash.length > 3) { const h = fromHash(location.hash.slice(1)); enter(h.doc); S.mat = h.mat; first = false; } } catch { /* start fresh */ }
-if (first && saved && !query.has('fresh')) { enter(saved.doc); S.mat = saved.mat || 'print'; first = false; }
-if (first) { const p = PLATES.findIndex((q) => q.id === query.get('plate')); last_plate = Math.max(0, p); enter(plate(PLATES[last_plate], small() && innerHeight > innerWidth)); const q = PLATES[last_plate]; Object.assign(S.next, { ink: q.inks[0], w: q.w || 26, style: q.style || 'line', echo: q.echo || 0 }); }
-if (query.has('embed')) app.classList.add('bare');
-now = encode(S.doc); colours(); ui();
-requestAnimationFrame(tick);
-const want = query.get('mat') || (first ? null : S.mat);
-if (want === 'print') { /* stay */ } else if (want && want !== 'print') { S.mat = 'print'; setTimeout(() => setMat(want), calm.matches ? 0 : 900); }
-else if (first && !calm.matches) {
-  // the opening: it weaves as print, then stands up
-  setTimeout(() => { if (S.mat === 'print' && !hold && past.length === 0) setMat('cord'); }, 2700);
-  setTimeout(() => { if (!past.length && !query.has('embed') && !S.play) hint('pull a cord round some pegs', 6000); }, 4600);
+const asked = query.get('mat'), upright = small() && innerHeight > innerWidth;
+if (openLink()) first = false;
+else if (saved && !query.has('fresh') && !query.has('plate')) { enter(saved.doc); first = false; }
+else {
+  last_plate = Math.max(0, PLATES.findIndex((q) => q.id === query.get('plate')));
+  const q = PLATES[last_plate]; enter(plate(q, upright), true);
+  Object.assign(S.next, { ink: q.inks[0], w: q.w || 26, style: q.style || 'line', echo: q.echo || 0 });
 }
+if (query.has('embed')) app.classList.add('bare');
+if (!now) now = encode(S.doc); colours(); ui();
+requestAnimationFrame(tick);
+// the opening: it weaves as print, then stands up, unless a hand got there first
+const want = asked || (first ? 'cord' : saved && saved.mat);
+if (want && want !== 'print' && !(calm.matches && !asked && first)) setTimeout(() => { if (!S.touched) setMat(want); }, calm.matches ? 0 : first && !asked ? 2700 : 900);
+if (first && !query.has('embed')) setTimeout(() => { if (!S.touched && !S.play) hint('pull a cord round some pegs', 6000); }, 4600);
 window.ahof = { S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };

@@ -50,7 +50,8 @@ export function rails(w) {
 export function paintCord(ctx, c, segs, color, closed = true, part = 1) {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   if (c.style === 'solid' && closed) {
-    ctx.beginPath(); tracePath(ctx, segs, true); ctx.fillStyle = color; ctx.fill();
+    ctx.beginPath(); tracePath(ctx, segs, true); ctx.fillStyle = color;
+    const a = ctx.globalAlpha; if (part < 1) ctx.globalAlpha = a * part; ctx.fill(); ctx.globalAlpha = a;
     return;
   }
   ctx.strokeStyle = color;

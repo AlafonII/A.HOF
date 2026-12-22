@@ -70,7 +70,7 @@ export function importClassic(o) {
 /* Changing the board keeps every cord that still has pegs to hold on to. */
 export function regrid(doc, cols, rows) {
   for (const b of doc.boards) {
-    const old = b.pegs, map = old.map((_, i) => { if (!doc.cols) return -1; const x = i % doc.cols, y = Math.floor(i / doc.cols); return y < doc.rows && x < cols && y < rows ? y * cols + x : -1; });
+    let extra = cols * rows; const old = b.pegs, map = old.map((_, i) => { if (!doc.cols) return -1; if (i >= doc.cols * doc.rows) return extra++; const x = i % doc.cols, y = Math.floor(i / doc.cols); return y < doc.rows && x < cols && y < rows ? y * cols + x : -1; });
     for (let i = 0; i < old.length; i++) if (map[i] < 0) {
       const hit = b.cords.filter((c) => c.nodes.some((n) => n.p === i));
       for (const c of hit) loosen(c.nodes, i, old);
@@ -119,15 +119,18 @@ export function morph(A, B, sheet) {
     const P = p ? p.P : q.P.map(() => q.m), Q = q ? q.P : p.P.map(() => p.m);
     let shift = 0, best = 1e18;
     if (p && q) for (let s = 0; s < M; s += 4) { let e = 0; for (let k = 0; k < M; k += 8) { const u = P[k], v = Q[(k + s) % M]; e += (u[0] - p.m[0] - v[0] + q.m[0]) ** 2 + (u[1] - p.m[1] - v[1] + q.m[1]) ** 2; } if (e < best) { best = e; shift = s; } }
-    return { P, Q, shift, c0: (p || q).c, c1: (q || p).c, k0: inkOf((p || q).c, sheet), k1: inkOf((q || p).c, sheet), w0: p ? p.c.w : 0.5, w1: q ? q.c.w : 0.5 };
+    return { p: !!p, q: !!q, P, Q, shift, c0: (p || q).c, c1: (q || p).c, k0: inkOf((p || q).c, sheet), k1: inkOf((q || p).c, sheet), w0: p ? p.c.w : 0.5, w1: q ? q.c.w : 0.5 };
   });
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  // a shape with nowhere to go closes up in the first third; a new one opens in the last
+  const pace = (r, t) => (r.w1 === 0.5 && !r.q ? Math.min(1, t * 3) : r.w0 === 0.5 && !r.p ? Math.max(0, t * 3 - 2) : t);
   return (t) => ({
-    items: ready.map((r) => {
-      const pts = r.P.map((p, k) => { const q = r.Q[(k + r.shift) % M]; return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; });
-      const u = rgb(r.k0), v = rgb(r.k1), c = t < 0.5 ? r.c0 : r.c1;
+    items: ready.filter((r) => (r.p || pace(r, t) > 0.04) && (r.q || pace(r, t) < 0.96)).map((r) => {
+      const w = pace(r, t), pts = r.P.map((p, k) => { const q = r.Q[(k + r.shift) % M]; return [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w]; });
+      // ink changes hands quickly, halfway, so black never turns to mud on its way to orange
+      const u = rgb(r.k0), v = rgb(r.k1), h = Math.max(0, Math.min(1, (t - 0.44) / 0.12)), c = t < 0.5 ? r.c0 : r.c1;
       let L = 0; for (let i = 0; i < M; i++) L += Math.hypot(pts[i][0] - pts[(i + 1) % M][0], pts[i][1] - pts[(i + 1) % M][1]);
-      return { c: { ...c, w: r.w0 + (r.w1 - r.w0) * t }, color: '#' + u.map((x, i) => Math.round(x + (v[i] - x) * t).toString(16).padStart(2, '0')).join(''), segs: [{ t: 'P', pts, L }] };
+      return { c: { ...c, w: r.w0 + (r.w1 - r.w0) * t }, color: '#' + u.map((x, i) => Math.round(x + (v[i] - x) * h).toString(16).padStart(2, '0')).join(''), segs: [{ t: 'P', pts, L }] };
     }),
     pegs: A.pegs.length === B.pegs.length ? A.pegs.map((g, i) => { const h = B.pegs[i]; return { x: g.x + (h.x - g.x) * t, y: g.y + (h.y - g.y) * t, r: g.r + (h.r - g.r) * t, off: t < 0.5 ? g.off : h.off }; }) : t < 0.5 ? A.pegs : B.pegs,
   });

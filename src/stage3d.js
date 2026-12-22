@@ -9,6 +9,7 @@ import {
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { swing, inkOf, rails, paintCord } from './print.js';
 import { SHEETS } from './compose.js';
+import clip from 'polygon-clipping';
 
 const RADIAL = 14;
 const MAXPTS = 1600;
@@ -116,14 +117,14 @@ export class Stage {
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.03).texture;
     this.root = new Group(); this.scene.add(this.root);
     this.key = new DirectionalLight(0xffffff, 2.1); this.key.castShadow = true;
-    this.key.shadow.mapSize.set(2048, 2048); this.key.shadow.radius = 5; this.key.shadow.bias = -0.0006; this.key.shadow.normalBias = 1.2;
+    this.key.shadow.mapSize.set(2048, 2048); this.key.shadow.radius = 5; this.key.shadow.bias = -0.0006; this.key.shadow.normalBias = 0.5;
     this.hemi = new HemisphereLight(0xffffff, 0xffffff, 0.5);
     this.root.add(this.key, this.key.target, this.hemi);
     this.uLit = { value: 0 }; this.uGlow = { value: null }; this.uArea = { value: new Vector3() };
     this.braid = braid();
 
     this.pyr = new Pyramid(256, 6);
-    this.map = document.createElement('canvas'); this.map.width = this.map.height = 512;
+    this.map = document.createElement('canvas'); this.map.width = this.map.height = 1024;
     this.mapTex = new CanvasTexture(this.map); this.mapTex.colorSpace = SRGBColorSpace;
     this.glow = document.createElement('canvas'); this.glow.width = this.glow.height = 128;
     this.glowTex = new CanvasTexture(this.glow); this.glowTex.colorSpace = SRGBColorSpace;
@@ -139,13 +140,13 @@ export class Stage {
     this.pegMat = new MeshStandardMaterial({ roughness: 0.62 });
     this.pegMat.onBeforeCompile = (s) => {
       s.uniforms.uLit = this.uLit; s.uniforms.uGlow = this.uGlow; s.uniforms.uArea = this.uArea;
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vB;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = (instanceMatrix * vec4(position, 1.)).xyz;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; uniform float uLit; uniform sampler2D uGlow; uniform vec3 uArea;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += texture2D(uGlow, vB.xy / uArea.z + .5).rgb * uLit * .16;\ndiffuseColor.rgb *= 1. - .9 * uLit;');
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vL;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = (instanceMatrix * vec4(position, 1.)).xyz; vL = position;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vL; uniform float uLit; uniform sampler2D uGlow; uniform vec3 uArea;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nvec3 near = texture2D(uGlow, vB.xy / uArea.z + .5).rgb; float cap = step(.97, vL.z);\ntotalEmissiveRadiance += (near * (.12 + cap * .16) + (near * .9 + .05) * cap * smoothstep(.86, .93, length(vL.xy)) + cap * .012) * uLit;\ndiffuseColor.rgb *= 1. - .9 * uLit;');
     };
-    const p = [[0, 0.9], [0.09, 0.9], [0.1, 0.97], [0.12, 1], [0.93, 1], [0.985, 0.985], [1, 0.95], [1, 0]].map(([x, y]) => new Vector2(x, y)).reverse();
-    this.pegGeo = new LatheGeometry(p, 56); this.pegGeo.rotateX(Math.PI / 2);
+    const p = [[0, 0.9], [0.09, 0.9], [0.1, 0.97], [0.12, 1], [0.93, 1], [0.985, 0.985], [1, 0.95], [1, 0.9], [1, 0]].map(([x, y]) => new Vector2(x, y)).reverse();
+    this.pegGeo = new LatheGeometry(p, 72); this.pegGeo.rotateX(Math.PI / 2);
     this.pegs = null; this.tubes = []; this.slabs = [];
     this.ray = new Raycaster();
     this.P = new Float32Array(MAXPTS * 3);
@@ -156,15 +157,16 @@ export class Stage {
   cordMat() {
     const m = new MeshPhysicalMaterial({ roughness: 0.52, normalMap: this.braid, sheen: 0.35, sheenRoughness: 0.5 });
     m.normalScale.set(0.85, 0.85);
-    m.uPulse = { value: 0 };
+    m.uPulse = { value: 0 }; m.uGain = { value: 1 };
     m.onBeforeCompile = (s) => {
-      s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse;
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse;')
+      s.uniforms.uLit = this.uLit; s.uniforms.uPulse = m.uPulse; s.uniforms.uGain = m.uGain;
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uGain;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, uLit));')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float facing = clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
           vec3 hue = diffuseColor.rgb;
-          vec3 neon = mix(hue * (.55 + .6 * facing), vec3(1.), smoothstep(.45, 1., facing) * (.62 + .3 * uPulse));
+          vec3 neon = mix(hue * (.16 + .9 * facing), mix(hue, vec3(1.), .72), smoothstep(.72, 1., facing) * (.78 + .22 * uPulse));
+          neon = mix(vec3(.62) * smoothstep(.42, .08, facing), neon, uGain);
           totalEmissiveRadiance += neon * uLit * (1. + .7 * uPulse);
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
@@ -196,72 +198,73 @@ export class Stage {
     return { x: hit.x + v.cx, y: v.cy - hit.y };
   }
 
-  /* Heights. A cord sits on top of whatever already lies on a peg, and hops over
-     any cord it would otherwise pass through between pegs. */
+  /* Heights. The board is a height field. Each cord is laid on what is already
+     there, touching but never entering it, then eased so it climbs and falls the
+     way a stretched cord would. Later cords go on top, and so does the later half
+     of a cord that crosses itself. */
   stack(items, pegs) {
-    const top = new Float32Array(pegs.length).fill(4);
-    let slab = 0, max = 0, lane = 0;
-    const done = [];
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const g of pegs) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y); x1 = Math.max(x1, g.x); y1 = Math.max(y1, g.y); }
+    const C = 5, M = 130; x0 -= M; y0 -= M; const W = Math.ceil((x1 - x0 + M) / C), Hh = Math.ceil((y1 - y0 + M) / C);
+    const F = this.field && this.field.length === W * Hh ? this.field.fill(3) : (this.field = new Float32Array(W * Hh).fill(3));
+    let max = 0, floor = 0;
     for (const it of items) {
-      const c = it.c;
-      if (c.hide) continue;
-      if (c.style === 'solid') {
-        const base = Math.max(slab, ...top) - (slab ? 0 : 2);
-        it.z = Math.max(slab, done.length ? base : 2); it.th = c.neg ? 5 : 15;
-        slab = it.z + it.th;
-        for (let i = 0; i < top.length; i++) top[i] = slab + 1;
-        max = Math.max(max, slab);
+      if (it.c.style === 'solid' && it.closed !== false) {
+        it.th = 15; it.z = floor || max ? max + 0.5 : 2;
+        if (it.c.neg) { it.z = max; continue; }
+        max = floor = it.z + it.th; for (let i = 0; i < F.length; i++) F[i] = Math.max(F[i], max + 0.5);
         continue;
       }
-      const h = c.style === 'inline' ? rails(c.w).w : c.w;
-      const lines = it.segs.filter((s) => s.t === 'L');
-      for (const s of it.segs) {
-        const n = s.n;
-        if (!n || n.zf === it) continue;
-        if (n.p >= 0) { n.z = top[n.p] + (h / 2) * SQUASH; top[n.p] += h * SQUASH; } else n.z = null;
-        n.zf = it;
-      }
-      const loose = !it.segs[0].n;
-      const flat = slab + (h / 2) * SQUASH + 4 + (loose ? lane++ * h * SQUASH : 0);
-      if (loose) max = Math.max(max, flat + h / 2);
-      it.z = flat;
-      it.segs.forEach((s) => { if (s.n) { if (s.n.z == null) s.n.z = flat; max = Math.max(max, s.n.z + h / 2); s.n.zf = null; } });
-      lines.forEach((s, i) => {
-        s.za = s.n.z; s.zb = (lines[(i + 1) % lines.length] || s).n.z; s.h = h; s.bumps = [];
-        for (const q of done) {
-          const d = Math.sin(q.th - s.th); if (Math.abs(d) < 0.09) continue;
-          const ex = q.x0 - s.x0, ey = q.y0 - s.y0;
-          const t = (ex * Math.sin(q.th) - ey * Math.cos(q.th)) / d, u = (ex * Math.sin(s.th) - ey * Math.cos(s.th)) / d;
-          if (t < 1 || u < 1 || t > s.L - 1 || u > q.L - 1) continue;
-          const zq = height(q, u), zs = height(s, t), need = (q.h + h) / 2 * SQUASH;
-          if (Math.abs(zs - zq) >= need) continue;
-          s.bumps.push([t, zq + need - zs, h * 1.5 / Math.max(0.35, Math.abs(d))]);
-          max = Math.max(max, zq + need + h / 2);
+      const c = it.c, flat = c.style === 'inline', R = (c.style === 'solid' ? 6 : c.w) / 2, rz = (flat ? rails(c.w).w / 2 : R) * SQUASH;
+      this.trail(it);
+      const n = it.n, X = it.X, Y = it.Y, Z = (it.Z = new Float32Array(n)), k = Math.ceil(R / C), loop = it.closed !== false;
+      const cell = (x, y) => { const a = Math.round((x - x0) / C), b = Math.round((y - y0) / C); return a < 0 || b < 0 || a >= W || b >= Hh ? -1 : b * W + a; };
+      const lift = (d) => (flat ? rz : rz * Math.sqrt(Math.max(0, 1 - (d / (R + 2)) ** 2)));
+      for (let i = 0; i < n; i++) {
+        let z = 3 + rz;
+        for (let b = -k; b <= k; b++) for (let a = -k; a <= k; a++) {
+          const d = Math.hypot(a, b) * C; if (d > R + 1) continue;
+          const q = cell(X[i] + a * C, Y[i] + b * C); if (q >= 0) z = Math.max(z, F[q] + lift(d));
         }
-        done.push(s);
-      });
+        Z[i] = z;
+      }
+      ease(Z, it.D, loop);
+      // where it crosses itself, the later pass climbs over the earlier one
+      const gap = R * 3;
+      for (let pass = 0; pass < 2; pass++) {
+        let hit = false;
+        for (let i = 0; i < n; i += 2) for (let j = 0; j < i; j += 2) {
+          const along = it.A[i] - it.A[j]; if (along < gap || (loop && it.T - along < gap)) continue;
+          const d = Math.hypot(X[i] - X[j], Y[i] - Y[j]); if (d > R * 2 + 1) continue;
+          const need = Z[j] + 2 * lift(d / 2);
+          if (Z[i] < need) { Z[i] = need; if (i + 1 < n) Z[i + 1] = Math.max(Z[i + 1], need); hit = true; }
+        }
+        if (!hit) break; ease(Z, it.D, loop);
+      }
+      for (let i = 0; i < n; i++) {
+        max = Math.max(max, Z[i] + rz);
+        for (let b = -k; b <= k; b++) for (let a = -k; a <= k; a++) {
+          const d = Math.hypot(a, b) * C; if (d > R + 1) continue;
+          const q = cell(X[i] + a * C, Y[i] + b * C); if (q >= 0) F[q] = Math.max(F[q], Z[i] + lift(d));
+        }
+      }
+      it.z = Z[0];
     }
     return max;
   }
 
+  /* The centreline of a cord as points, with the running length. */
+  trail(it) {
+    const X = [], Y = [], A = [], D = []; let T = 0;
+    const put = (x, y) => { const n = X.length; if (n >= MAXPTS - 2) return; if (n) { const d = Math.hypot(x - X[n - 1], y - Y[n - 1]); T += d; D.push(d); } X.push(x); Y.push(y); A.push(T); };
+    walk(it, put, false);
+    const n = X.length; if (n) { const d = Math.hypot(X[0] - X[n - 1], Y[0] - Y[n - 1]); D.push(d); if (it.closed !== false) T += d; }
+    Object.assign(it, { X, Y, A, D, T, n });
+  }
+
   sample(it) {
     const P = this.P, v = this.view, up = this.rise; let n = 0;
-    const put = (x, y, z) => { if (n < MAXPTS - 2) { P[n * 3] = x - v.cx; P[n * 3 + 1] = v.cy - y; P[n * 3 + 2] = z * up; n++; } };
-    for (const s of it.segs) {
-      if (s.t === 'A') {
-        const m = Math.max(2, Math.ceil(Math.abs(s.da) / 0.13));
-        for (let i = 0; i < m; i++) { const a = s.a0 + (s.da * i) / m; put(s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a), s.n.z ?? it.z); }
-      } else if (s.t === 'P') {
-        for (const q of s.pts) put(q[0], q[1], it.z);
-      } else {
-        const m = Math.max(2, Math.min(40, Math.ceil(s.L / 9))), nx = -Math.sin(s.th), ny = Math.cos(s.th);
-        for (let i = 0; i < m; i++) {
-          const t = i / m, h = swing(s.n.v, t);
-          put(s.x0 + (s.x1 - s.x0) * t + nx * h, s.y0 + (s.y1 - s.y0) * t + ny * h, s.za == null ? it.z : height(s, t * s.L));
-        }
-        if (it.closed === false) { const e = it.segs[it.segs.length - 1]; if (e === s) put(s.x1, s.y1, s.za == null ? it.z : height(s, s.L)); }
-      }
-    }
+    walk(it, (x, y) => { if (n < MAXPTS - 2) { P[n * 3] = x - v.cx; P[n * 3 + 1] = v.cy - y; P[n * 3 + 2] = (it.Z ? it.Z[Math.min(n, it.Z.length - 1)] : it.z) * up; n++; } }, true);
     return n;
   }
 
@@ -282,12 +285,14 @@ export class Stage {
       this.pegs = new InstancedMesh(this.pegGeo, this.pegMat, pegs.length + 40);
       this.pegs.castShadow = this.pegs.receiveShadow = true; this.pegs.frustumCulled = false; this.root.add(this.pegs);
     }
-    const M = new Matrix4(), base = paper.clone().lerp(new Color('#ffffff'), 0.07), hc = new Color(S.inks[0]);
+    const M = new Matrix4(), base = paper.clone().lerp(new Color('#ffffff'), 0.07).multiplyScalar(0.9), hc = new Color(S.inks[0]);
     this.pegMat.color.set('#fff');
+    this.feet = [];
     for (let i = 0; i < this.pegs.instanceMatrix.count; i++) {
       const g = pegs[i], r = g && !g.off ? Math.max(9, g.r - wide / 2 - 0.6) : 0;
       const h = Math.max(0.01, (lines ? Math.max(26, top + 5) : 9) * up);
       M.makeScale(r || 1e-4, r || 1e-4, h);
+      if (r) this.feet.push([g.x, g.y, r + 3]);
       if (g) M.setPosition(g.x - v.cx, v.cy - g.y, 0);
       this.pegs.setMatrixAt(i, M);
       const hh = hot && hot.has(i);
@@ -296,27 +301,37 @@ export class Stage {
     this.pegs.instanceMatrix.needsUpdate = true; this.pegs.instanceColor.needsUpdate = true;
     this.scene.environmentIntensity = 0.33 * (1 - lit) + 0.012;
 
+    // a cut opens everything laid down before it
+    const cuts = shown.map((it, i) => (it.c.neg && it.closed !== false && (it.part ?? 1) > 0.5 ? { i, poly: this.polygon(it) } : null)).filter((q) => q && q.poly.length > 3);
+
     // cords and slabs
     let t = 0, b = 0;
-    for (const it of shown) {
-      const c = it.c, col = c.neg ? paper : lamp(new Color(it.color || inkOf(c, sheet)), lit);
+    for (const [at, it] of shown.entries()) {
+      const over = cuts.filter((q) => q.i > at);
+      if (it.c.neg && it.closed !== false) continue;
+      const c = it.c, col = c.neg ? new Color(S.ink) : new Color(it.color || inkOf(c, sheet));
       const n = this.sample(it);
       if (c.style === 'solid' && it.closed !== false) {
         const m = (this.slabs[b] ||= this.newSlab()); b++;
         m.visible = true; m.geometry.dispose();
-        const sh = new Shape(); for (let i = 0; i < n; i++) sh[i ? 'lineTo' : 'moveTo'](this.P[i * 3], this.P[i * 3 + 1]);
-        m.geometry = new ExtrudeGeometry(sh, { depth: Math.max(0.1, (it.th - 4) * up), bevelEnabled: true, bevelThickness: 2 * up + 0.01, bevelSize: 3, bevelOffset: -3, bevelSegments: 4, curveSegments: 1 });
+        const ring = Array.from({ length: n }, (_, i) => [this.P[i * 3], this.P[i * 3 + 1]]);
+        let parts = [[ring]];
+        try { if (over.length) parts = clip.difference([ring], ...over.map((q) => [q.poly])); } catch { /* keep it whole */ }
+        const path = (R) => { const sh = new Shape(); R.forEach((p, i) => sh[i ? 'lineTo' : 'moveTo'](p[0], p[1])); return sh; };
+        const shapes = parts.map(([o, ...h]) => { const sh = path(o); sh.holes = h.map(path); return sh; });
+        m.geometry = new ExtrudeGeometry(shapes, { depth: Math.max(0.1, (it.th - 4) * up * (it.part ?? 1)), bevelEnabled: true, bevelThickness: 2 * up + 0.01, bevelSize: 2.4, bevelOffset: -2.4, bevelSegments: 3, curveSegments: 1 });
         m.position.z = (it.z + 2) * up;
-        m.material.color.copy(col); m.material.uPulse.value = 0; m.material.uGain.value = c.neg ? 0 : 1;
+        m.material.color.copy(col); m.material.uPulse.value = 0; m.material.uGain.value = isBlack(col) ? 0 : 1;
         continue;
       }
       const k = c.style === 'inline' ? rails(c.w) : { w: c.style === 'solid' ? 6 : c.w, off: [0] };
-      for (const o of k.off) {
+      const pieces = over.length ? this.outside(n, over, it.closed !== false) : [[this.P, n, it.closed !== false]];
+      for (const [Q, qn, shut] of pieces) for (const o of k.off) {
         const tube = (this.tubes[t] ||= this.newTube()); t++;
         tube.mesh.visible = true;
-        tube.write(this.P, n, k.w / 2, -o, it.closed !== false, it.part ?? 1);
+        tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1);
         const m = tube.mesh.material;
-        m.color.copy(col); m.uPulse.value = Math.min(1, (it.amp || 0) / 14);
+        m.color.copy(col); m.uGain.value = isBlack(col) ? 0 : 1; m.uPulse.value = Math.min(1, (it.amp || 0) / 14);
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;
@@ -330,11 +345,25 @@ export class Stage {
     for (const q of [this.floor, this.shade, this.halo]) q.scale.set(area, area, 1);
     this.shade.position.z = 0.4; this.halo.position.z = top * up + 2;
     this.shade.material.color.copy(paper).multiplyScalar(0.12); this.shade.material.opacity = 0.34 * (1 - lit) * Math.min(1, up * 1.5);
-    this.halo.material.opacity = 0.55 * lit; this.halo.visible = lit > 0.01;
+    let long = 0; for (const it of shown) if (it.c.style !== 'solid') long += (it.T || 0) * it.c.w;
+    const dim = Math.min(1, (area * area * 0.075) / Math.max(1, long));
+    this.halo.material.opacity = 0.5 * lit * dim; this.halo.visible = lit > 0.01;
     this.key.intensity = 1.65 * (1 - lit); this.hemi.intensity = 0.4 * (1 - lit) + 0.008;
     const R = area * 0.5; this.key.position.set(-R * 0.62, R * 0.9, R * 1.5);
     const sc = this.key.shadow.camera; sc.left = sc.bottom = -R * 0.86; sc.right = sc.top = R * 0.86; sc.near = 10; sc.far = R * 4; sc.updateProjectionMatrix();
     this.r.shadowMap.needsUpdate = lit < 0.99;
+  }
+
+  polygon(it) { const n = this.sample(it); return Array.from({ length: n }, (_, i) => [this.P[i * 3], this.P[i * 3 + 1]]); }
+
+  /* the stretches of a cord that no cut has removed */
+  outside(n, cuts, closed) {
+    const P = this.P, out = [], inside = (x, y) => cuts.some(({ poly }) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [d, e] = poly[j]; if (b > y !== e > y && x < ((d - a) * (y - b)) / (e - b) + a) c = !c; } return c; });
+    const cut = Array.from({ length: n }, (_, i) => inside(P[i * 3], P[i * 3 + 1])), s0 = cut.indexOf(true);
+    if (s0 < 0) return [[P, n, closed]];
+    let run = [];
+    for (let k = 1; k <= n; k++) { const i = (s0 + k) % n; if (cut[i]) { if (run.length > 6) out.push(run); run = []; } else run.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); }
+    return out.map((r) => [Float32Array.from(r), r.length / 3, false]);
   }
 
   newTube() { const t = new Tube(this.cordMat()); this.root.add(t.mesh); return t; }
@@ -345,7 +374,7 @@ export class Stage {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uGain;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           float rim = 1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.);
-          totalEmissiveRadiance += mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)) * uLit * uGain;
+          totalEmissiveRadiance += mix(vec3(.8) * smoothstep(.2, .6, rim), mix(diffuseColor.rgb * .55, mix(diffuseColor.rgb, vec3(1.), .55), smoothstep(.17, .5, rim)), uGain) * uLit;
           diffuseColor.rgb *= 1. - .96 * uLit;`);
     };
     const q = new Mesh(new BufferGeometry(), m); q.castShadow = q.receiveShadow = true; this.root.add(q); return q;
@@ -359,17 +388,19 @@ export class Stage {
       a.globalAlpha = it.c.neg ? 1 : it.c.style === 'solid' && lit > 0 ? 0.95 - 0.55 * lit : 0.95;
       paintCord(a, it.c.style === 'inline' ? { ...it.c, style: 'line' } : it.c, it.segs, it.c.neg ? (lit > 0.5 ? '#000' : '#' + paper.getHexString()) : '#' + lamp(new Color(it.color || inkOf(it.c, sheet)), lit).getHexString(), it.closed !== false, it.part);
     }
+    if (lit < 1) { a.globalAlpha = 0.5 * (1 - lit); a.fillStyle = '#555b61'; for (const g of this.feet) { a.beginPath(); a.arc(g[0], g[1], g[2], 0, 7); a.fill(); } }
     a.globalAlpha = 1; a.setTransform(1, 0, 0, 1, 0, 0);
-    const m = this.map.getContext('2d'), g = this.glow.getContext('2d'), M = 512;
+    const m = this.map.getContext('2d'), g = this.glow.getContext('2d'), M = 1024;
     m.imageSmoothingQuality = g.imageSmoothingQuality = 'high';
     m.globalAlpha = 1; m.globalCompositeOperation = 'source-over';
     m.fillStyle = '#' + paper.clone().lerp(night, lit).getHexString(); m.fillRect(0, 0, M, M);
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
     const day = 1 - lit;
     // echoes stay printed on the board
-    if (day > 0.01) for (const it of items) if (it.c.echo) {
+    const ground = paper.clone().lerp(night, lit);
+    for (const it of items) if (it.c.echo && !it.c.neg) {
       const q = M / area; m.setTransform(q, 0, 0, q, M / 2 - v.cx * q, M / 2 - v.cy * q);
-      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-11 * e, 13 * e); m.globalAlpha = 0.5 ** e * day; paintCord(m, it.c, it.segs, it.color || inkOf(it.c, sheet), it.closed !== false, it.part); m.restore(); }
+      for (let e = it.c.echo; e > 0; e--) { m.save(); m.translate(-11 * e, 13 * e); paintCord(m, it.c, it.segs, '#' + ground.clone().lerp(new Color(it.color || inkOf(it.c, sheet)), 0.62 ** e * (1 - 0.78 * lit)).getHexString(), it.closed !== false, it.part); m.restore(); }
       m.setTransform(1, 0, 0, 1, 0, 0);
     }
     py.down(); const near = py.up(3, 1);
@@ -381,22 +412,50 @@ export class Stage {
     this.mapTex.needsUpdate = true; this.glowTex.needsUpdate = true;
   }
 
+  /* where a point of the board lands on screen */
+  project(x, y, z = 0) {
+    const q = new Vector3(x - this.view.cx, this.view.cy - y, z * this.rise).applyMatrix4(this.root.matrixWorld).project(this.cam);
+    return [((q.x + 1) / 2) * this.view.w, ((1 - q.y) / 2) * this.view.h];
+  }
+
+  dispose() { this.r.dispose(); this.r.forceContextLoss(); }
+
   render() { this.r.render(this.scene, this.cam); }
 }
 
-/* Black does not glow: in the dark it becomes a warm white tube. */
-const WARM = new Color('#FFE9CF');
-function lamp(c, lit) {
-  const l = 0.21 * c.r + 0.72 * c.g + 0.07 * c.b;
-  return l < 0.02 ? c.lerp(WARM, lit) : c;
+/* Black gives no light: in the dark it only catches an edge. */
+const isBlack = (c) => 0.21 * c.r + 0.72 * c.g + 0.07 * c.b < 0.02;
+function lamp(c, lit) { return isBlack(c) ? c.clone().lerp(new Color('#1c1c1e'), lit) : c; }
+
+/* Every point of a cord, in order. Spans swing when they have been plucked. */
+function walk(it, put, live) {
+  for (const s of it.segs) {
+    if (s.t === 'A') {
+      const m = Math.max(2, Math.ceil(Math.abs(s.da) / 0.13));
+      for (let i = 0; i < m; i++) { const a = s.a0 + (s.da * i) / m; put(s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a)); }
+    } else if (s.t === 'P') {
+      for (const q of s.pts) put(q[0], q[1]);
+    } else {
+      const m = Math.max(2, Math.min(64, Math.ceil(s.L / 7))), nx = -Math.sin(s.th), ny = Math.cos(s.th);
+      for (let i = 0; i < m; i++) { const t = i / m, h = live ? swing(s.n.v, t) : 0; put(s.x0 + (s.x1 - s.x0) * t + nx * h, s.y0 + (s.y1 - s.y0) * t + ny * h); }
+      if (it.closed === false && it.segs[it.segs.length - 1] === s) put(s.x1, s.y1);
+    }
+  }
 }
 
-/* z along a span: an even climb between its two pegs, plus its hops */
-function height(s, d) {
-  const t = d / s.L, e = t * t * (3 - 2 * t);
-  let z = s.za + (s.zb - s.za) * e;
-  for (const [at, h, w] of s.bumps) { const q = (d - at) / w; if (q > -3 && q < 3) z += h * Math.exp(-q * q * 1.6) * Math.min(1, d / 14, (s.L - d) / 14); }
-  return z;
+/* A cord cannot jump: limit how fast it climbs, then round the corners off, and
+   never let it sink back into what it rests on. */
+function ease(Z, D, loop) {
+  const n = Z.length, slope = 0.5; if (n < 5) return;
+  for (let k = 0; k < (loop ? 2 : 1); k++) {
+    for (let i = loop ? 0 : 1; i < n; i++) { const p = (i - 1 + n) % n; Z[i] = Math.max(Z[i], Z[p] - D[p] * slope); }
+    for (let i = n - (loop ? 1 : 2); i >= 0; i--) { const q = (i + 1) % n; Z[i] = Math.max(Z[i], Z[q] - D[i] * slope); }
+  }
+  const T = Float32Array.from(Z);
+  for (let k = 0; k < 6; k++) {
+    let a = loop ? Z[n - 1] : Z[0]; const first = Z[0];
+    for (let i = 0; i < n; i++) { const b = i + 1 < n ? Z[i + 1] : loop ? first : Z[i], c = Z[i]; Z[i] = Math.max(T[i], (a + 2 * c + b) / 4); a = c; }
+  }
 }
 
 if (typeof window !== 'undefined') window.AhofStage = Stage;

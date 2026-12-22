@@ -246,6 +246,20 @@ export function release(nodes, pegs) {
   return nodes;
 }
 
+/* A band drawn straight through a list of pegs, each passed on its outside. */
+export function around(list, pegs) {
+  const ring = list.filter((p, i) => p !== list[(i + 1) % list.length] || list.length === 1);
+  if (ring.length < 2) return unpack([[list[0], 1, 1]], pegs);
+  let area = 0;
+  ring.forEach((p, i) => { const a = pegs[p], b = pegs[ring[(i + 1) % ring.length]]; area += a.x * b.y - b.x * a.y; });
+  const out = area < 0 ? -1 : 1, n = ring.length;
+  return unpack(ring.map((p, i) => {
+    const a = pegs[ring[(i - 1 + n) % n]], b = pegs[p], c = pegs[ring[(i + 1) % n]];
+    const t = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    return [p, Math.abs(t) < 1 ? out : Math.sign(t), 0];
+  }), pegs);
+}
+
 /* Pull a cord along a path, close it, let go. */
 export function trace(pts, pegs) {
   const a = node(-1, 1, 0, pts[0].x, pts[0].y);
