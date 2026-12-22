@@ -25,8 +25,10 @@ export class Lens {
       void main() {
         vec4 c = texture2D(a, u); if (m > 0.) c = mix(c, texture2D(b, u) / n, m);
         c.rgb += texture2D(glow, u).rgb * g;
-        // above white the film bends over instead of clipping
-        vec3 s = .7 + .3 * (1. - exp(-max(c.rgb - .7, 0.) / .42)); c.rgb = mix(c.rgb, mix(c.rgb, s, step(.7, c.rgb)), lit);
+        // film: what is brighter than white keeps its colour at first, then loses it
+        float top = max(c.r, max(c.g, c.b)); vec3 hot = c.rgb / max(top, 1e-4); float over = max(0., top - .75);
+        vec3 s = mix(hot, vec3(1., .88 + .12 * hot.b, .62 + .38 * hot.b), .55 * (1. - exp(-over * over * .22))) * (.75 + .25 * (1. - exp(-over * 2.2)));
+        c.rgb = mix(c.rgb, top > .75 ? s : c.rgb, lit);
         c.a = max(c.a, dim * (1. - c.a) + c.a);
         gl_FragColor = c;
         #include <colorspace_fragment>
@@ -66,7 +68,7 @@ export class Lens {
   }
 
   show(lit) {
-    const O = this.out.uniforms, u = Math.max(0, Math.min(1, (this.n - 8) / 24));
+    const O = this.out.uniforms, u = Math.max(0, Math.min(1, (this.n - 3) / 20));
     O.a.value = this.a.texture; O.b.value = this.b ? this.b.texture : null; O.n.value = Math.max(1, this.n); O.m.value = u * u * (3 - 2 * u);
     O.glow.value = this.mips[0].texture; O.g.value = 0.16 * lit; O.lit.value = lit;
     this.pass(this.out, null);

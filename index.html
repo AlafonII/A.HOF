@@ -31,27 +31,31 @@
     </div>
     <div class="acts">
       <button id="sound" aria-pressed="false">sound</button>
-      <button id="hang">on a wall</button>
+      <button id="hang">on your wall</button>
       <button id="save" aria-expanded="false" aria-controls="savebox">save</button>
-      <button id="help" aria-expanded="false" aria-controls="helpbox" aria-label="keys">?</button>
+      <button id="help" aria-expanded="false" aria-controls="helpbox" aria-label="about, and keys">?</button>
     </div>
   </header>
 
   <div id="savebox" class="pop" hidden>
     <h2>save as</h2>
-    <div class="seg" id="shape" role="group" aria-label="shape"><button data-shape="0">fit</button><button data-shape="1">1:1</button><button data-shape="0.8">4:5</button><button data-shape="0.5625">9:16</button></div>
+    <div class="seg" id="shape" role="group" aria-label="shape"><button data-shape="0">as is</button><button data-shape="1">1:1</button><button data-shape="0.8">4:5</button><button data-shape="0.5625">9:16</button></div>
     <button data-save="png">picture</button>
     <button data-save="svg">vector</button>
     <button data-save="gif">gif</button>
     <button data-save="video">video</button>
     <button data-save="link">copy link</button>
     <hr>
-    <button data-save="file">editable file</button>
-    <button data-save="open">open a file</button>
+    <button data-save="file">file to edit later</button>
+    <button data-save="open">open a drawing</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
   </div>
 
   <div id="helpbox" class="pop" hidden>
+    <p class="lead">Pull a cord round some pegs and it snaps tight into a shape. Write your name and it weaves itself.</p>
+    <p>I built it while working through a graphic design manual, to play with its lessons on shape, contrast and rhythm. One drawing, three ways: print, cord or light.</p>
+    <p class="far">On a phone, you can hang yours on your own wall.</p>
+    <p class="near">Every cord is a string. Pluck a long one, then a short one.</p>
     <dl>
       <dt>D M K</dt><dd>draw, move, pluck</dd>
       <dt>1 2 3</dt><dd>print, cord, light</dd>
@@ -67,9 +71,9 @@
     <dl>
       <dt>click</dt><dd>pick a cord</dd>
       <dt>delete</dt><dd>take it off</dd>
-      <dt>2 clicks</dt><dd>add or remove a peg</dd>
+      <dt>double click</dt><dd>add or remove a peg</dd>
     </dl>
-    <p><a href="classic/index.html">the old version</a></p>
+    <p><a href="classic/index.html">the first version</a></p>
   </div>
 
   <div class="tag" id="sel" role="group" aria-label="this cord"><button id="front">front</button><button id="back">back</button><button id="del">delete</button></div>
@@ -89,7 +93,7 @@
   </div>
 
   <div class="foot">
-    <div class="duo"><input id="say" class="say" type="text" maxlength="24" placeholder="your name" aria-label="write a word in cord" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><button id="weave" class="big">shuffle</button></div>
+    <div class="duo"><input id="say" class="say" type="text" maxlength="24" placeholder="write your name" aria-label="write a word in cord" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"><button id="weave" class="big">shuffle</button></div>
     <div class="boards" id="boards" role="group" aria-label="boards"></div>
     <div class="keys" id="boardkeys"></div>
   </div>
@@ -108,19 +112,18 @@
       <label class="row"><span>thickness</span><span class="wedge">
         <svg viewBox="0 0 200 28" preserveAspectRatio="none" aria-hidden="true"><path d="M0 13L200 2V26L0 15Z"/></svg>
         <input type="range" id="w" min="4" max="70" step="1"></span></label>
-      <div class="row"><span>echo</span><div class="seg" id="echo" role="group" aria-label="echo"><button data-n="0">0</button><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button></div></div>
     </section>
-    <section>
+    <section class="paper">
       <h2>paper</h2>
       <div class="papers" id="papers" role="group" aria-label="paper"></div>
     </section>
-    <section class="pegs">
-      <h2>pegs</h2>
-      <div class="row grid"><div class="step"><button data-step="cols,-1" aria-label="fewer across"><i class="less"></i></button><output id="cols"></output><button data-step="cols,1" aria-label="more across"><i class="more"></i></button></div><span>by</span><div class="step"><button data-step="rows,-1" aria-label="fewer down"><i class="less"></i></button><output id="rows"></output><button data-step="rows,1" aria-label="more down"><i class="more"></i></button></div></div>
-      <label class="row"><span>size</span><input type="range" id="r" min="10" max="46" step="0.5"></label>
-      <div class="row"><button id="clear">clear the board</button></div>
-    </section>
-    <p class="old"><a href="classic/index.html">the old version</a></p>
+    <details class="pegs">
+      <summary>more</summary>
+      <div class="row"><span>echo</span><div class="seg" id="echo" role="group" aria-label="echo"><button data-n="0">0</button><button data-n="1">1</button><button data-n="2">2</button><button data-n="3">3</button></div></div>
+      <div class="row"><span>pegs</span><div class="grid"><div class="step"><button data-step="cols,-1" aria-label="fewer across"><i class="less"></i></button><output id="cols"></output><button data-step="cols,1" aria-label="more across"><i class="more"></i></button></div><span>by</span><div class="step"><button data-step="rows,-1" aria-label="fewer down"><i class="less"></i></button><output id="rows"></output><button data-step="rows,1" aria-label="more down"><i class="more"></i></button></div></div></div>
+      <label class="row"><span>peg size</span><input type="range" id="r" min="10" max="46" step="0.5"></label>
+      <div class="row"><button id="clear">start empty</button></div>
+    </details>
   </div></aside>
 
   <button id="edit" aria-expanded="false" aria-controls="side">edit</button>

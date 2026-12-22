@@ -469,7 +469,8 @@ const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6
 const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
 const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
 function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
-function pill() { $('#weave').textContent = app.classList.contains('writing') ? 'done' : say.value.trim() ? 'send' : 'shuffle'; app.classList.toggle('worded', !!S.word); }
+const thumbs = matchMedia('(pointer: coarse)');
+function pill() { const typed = !!say.value.trim(); $('#weave').textContent = app.classList.contains('writing') ? 'done' : typed ? (thumbs.matches ? 'send' : 'copy link') : 'shuffle'; app.classList.toggle('typed', typed || app.classList.contains('writing')); app.classList.toggle('worded', !!S.word); }
 function spell(raw) {
   const t = clean(raw), had = S.word || '';
   if (t.trim() === had.trim()) return;
@@ -488,12 +489,12 @@ function linkTo() {
 async function send() {
   settle(); const url = linkTo();
   if (matchMedia('(pointer: coarse)').matches && navigator.share) { try { await navigator.share({ url }); } catch { /* closed */ } return; }
-  try { await navigator.clipboard.writeText(url); hint('link copied. send it to them', 3000); } catch { prompt('copy this link', url); }
+  try { await navigator.clipboard.writeText(url); hint('link copied', 3000); } catch { prompt('copy this link', url); }
 }
 function writing(on) {
   if (on === app.classList.contains('writing')) return;
   app.classList.toggle('writing', on); pill(); S.soft = fit = true; dirty = true;
-  if (!on) { clearTimeout(timer); commit(); relay(); if (S.word && !S.shown && matchMedia('(pointer: coarse)').matches) { S.shown = true; hint('now hang it on a wall', 6000); } }
+  if (!on) { clearTimeout(timer); commit(); relay(); if (S.word && !S.shown && matchMedia('(pointer: coarse)').matches) { S.shown = true; hint('now hang it on your wall', 6000); } }
 }
 /* the free space changed shape: break the lines again */
 function relay() {
@@ -521,7 +522,7 @@ async function hangUp() {
   app.classList.add('walled'); aim(''); $('meta[name=theme-color]').content = '#08090A'; $('#shutter').focus({ focusVisible: false });
   try { history.pushState({ wall: 1 }, ''); S.stepped = true; } catch { /* a page that may not */ } // the phone's own back closes the camera, not the site
   try { await need3d(); } catch { takeDown(); return hint('no 3d on this device', 4000); }
-  try { await cam; } catch { if (S.hanging === w && !S.wall) aim('the camera is off. pick a photo of a wall'); return; }
+  try { await cam; } catch { if (S.hanging === w && !S.wall) aim('no camera. pick a photo of a wall'); return; }
   if (S.hanging === w && !w.photo) begin(w);
 }
 function begin(w) {
@@ -561,7 +562,7 @@ function wallHands() {
   $('#wallfile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; const w = S.wall || S.hanging; if (!f || !w) return; try { await w.pick(f); begin(w); } catch { aim('that photo won\u2019t open', 3000); } };
   $('#hang').onclick = hangUp; $('#down').onclick = takeDown; $('#shutter').onclick = snap; $('#photo').onclick = () => $('#wallfile').click();
   // coming back to the page: the phone may have taken the camera away meanwhile
-  document.addEventListener('visibilitychange', async () => { const w = S.wall; if (document.hidden || !w || w.photo) return; try { if (await w.wake()) { if (S.wall === w) stage.hang(w); } } catch { if (S.wall === w) aim('the camera is off. pick a photo of a wall'); } });
+  document.addEventListener('visibilitychange', async () => { const w = S.wall; if (document.hidden || !w || w.photo) return; try { if (await w.wake()) { if (S.wall === w) stage.hang(w); } } catch { if (S.wall === w) aim('no camera. pick a photo of a wall'); } });
   addEventListener('popstate', () => { if (S.wall || S.hanging) { S.stepped = false; takeDown(); } });
 }
 
@@ -731,7 +732,7 @@ function setMat(m) {
   if (m === 'print') { aimAt('rise', 0, 900); aimAt('lit', 0, 400); return; }
   const slow = setTimeout(() => hint('one second'), 500);
   need3d().then(() => {
-    clearTimeout(slow); if ($('#hint').textContent === 'one second') hint('');
+    clearTimeout(slow); if ($('#hint').textContent === 'one second') hint(S.touched ? '' : S.first || '');
     if (S.mat !== m) return;
     if (look.rise < 1) aimAt('rise', 1, 1250);
     aimAt('lit', m === 'light' ? 1 : 0, m === 'light' ? 420 : 500);
@@ -765,22 +766,24 @@ function ui() {
   const c = target(), s = SHEETS[S.doc.sheet];
   $('#who').textContent = S.sel ? 'this cord' : 'next cord';
   $('#weave').disabled = !S.doc.cols;
-  $$('[data-tool]').forEach((b) => press(b, b.dataset.tool === S.tool)); app.dataset.t = S.tool;
+  $$('[data-tool]').forEach((b) => press(b, b.dataset.tool === S.tool)); app.dataset.t = S.tool; app.dataset.m = S.mat;
   $$('[data-mat]').forEach((b) => press(b, b.dataset.mat === S.mat));
-  $$('#inks button').forEach((b, i) => { b.firstChild.style.setProperty('--c', s.inks[i]); press(b, c.ink === i && !c.neg); b.setAttribute('aria-label', s.names[i]); });
+  $$('#inks button').forEach((b, i) => { const glows = S.mat === 'light' && s.names[i] === 'black'; b.firstChild.style.setProperty('--c', glows ? '#E4ECFB' : s.inks[i]); press(b, c.ink === i && !c.neg); b.setAttribute('aria-label', glows ? 'white' : s.names[i]); });
   $$('#styles button').forEach((b) => press(b, b.dataset.style === (c.neg ? 'cut' : c.style)));
   $$('#echo button').forEach((b) => press(b, +b.dataset.n === c.echo));
   $$('#papers button').forEach((b) => press(b, b.dataset.sheet === S.doc.sheet));
   $$('#shape button').forEach((b) => press(b, +b.dataset.shape === S.shape));
   $('#w').value = c.w; if (document.activeElement !== $('#r')) $('#r').value = B().r; $('#cols').textContent = S.doc.cols || '·'; $('#rows').textContent = S.doc.rows || '·';
-  $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
+  $('.hist').classList.toggle('none', !past.length && !future.length); $('#undo').disabled = !past.length; $('#redo').disabled = !future.length;
   strip();
 }
 function thumb(cv, b, sheet) {
-  const n = cv.width, x = cv.getContext('2d'); let x1 = 0, y1 = 0, x0 = 1e9, y0 = 1e9;
-  for (const g of b.pegs) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y); x1 = Math.max(x1, g.x); y1 = Math.max(y1, g.y); }
+  const n = cv.width, x = cv.getContext('2d'), items = itemsOf(b); let x1 = -1e9, y1 = -1e9, x0 = 1e9, y0 = 1e9;
+  const see = (px, py, r) => { x0 = Math.min(x0, px - r); y0 = Math.min(y0, py - r); x1 = Math.max(x1, px + r); y1 = Math.max(y1, py + r); };
+  for (const { c, segs } of items) for (const s of segs) { const r = c.style === 'solid' ? 0 : c.w / 2; for (const e of [0, c.echo || 0]) if (s.t === 'A') { for (let i = 0; i <= 4; i++) see(s.x + s.r * Math.cos(s.a0 + (s.da * i) / 4) - 11 * e, s.y + s.r * Math.sin(s.a0 + (s.da * i) / 4) + 13 * e, r); } else if (s.t !== 'P') { see(s.x0 - 11 * e, s.y0 + 13 * e, r); see(s.x1 - 11 * e, s.y1 + 13 * e, r); } }
+  if (x1 < x0) for (const g of b.pegs) see(g.x, g.y, 30);
   x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = SHEETS[sheet].paper; x.fillRect(0, 0, n, n);
-  paintBoard(x, { items: itemsOf(b), pegs: b.pegs }, { k: n / (Math.max(x1 - x0, y1 - y0) + 130), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: n / 2, oy: n / 2 }, 1, sheet, 0);
+  paintBoard(x, { items, pegs: b.pegs }, { k: (n * 0.8) / Math.max(x1 - x0, y1 - y0), cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, ox: n / 2, oy: n / 2 }, 1, sheet, 0);
 }
 function strip() {
   marked = -1;
@@ -792,7 +795,7 @@ function strip() {
     const c = document.createElement('canvas'); c.width = c.height = 92; thumb(c, b, S.doc.sheet); e.append(c); e.onclick = () => turn(i); w.append(e);
   });
   const add = (t, f, l) => { const e = document.createElement('button'); e.className = 't'; if (t === '-') e.innerHTML = '<i class="less"></i>'; else if (t[0] === '+') { e.innerHTML = '<i class="more"></i>'; e.append(t.slice(1)); } else e.textContent = t; e.setAttribute('aria-label', l || t); e.onclick = f; k.append(e); };
-  if (S.doc.boards.length < 12) add(many ? '+' : '+ board', () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; commit(); hint('a copy. change it, then play', 4200); }, 'add a board');
+  if (S.doc.boards.length < 12) if (many || past.length) add(many ? '+' : '+ copy', () => { settle(); stop(); const b = decode(encode(S.doc)).boards[S.at]; S.doc.boards.splice(S.at + 1, 0, b); S.at++; S.sel = null; fit = true; commit(); hint('change this one, then press play', 4200); }, 'add a copy');
   if (many) { add('-', () => { settle(); stop(); S.doc.boards.splice(S.at, 1); S.at = Math.max(0, S.at - 1); S.sel = null; commit(); }, 'remove this board'); add(S.play ? 'stop' : 'play', () => (S.play ? stop() : play())); }
   w.scrollLeft = was; reveal(w.children[S.at]);
   if (focus) [...w.children, ...k.children].find((e) => e.getAttribute('aria-label') === focus || (focus === 'play' && e.textContent === 'stop'))?.focus();
@@ -841,10 +844,10 @@ function setTool(t) {
   S.tool = t; if (t !== 'move') S.sel = null; ui(); touch();
   if (TOLD[t]) return; TOLD[t] = true;
   if (t === 'move') hint('pull a cord, or push a peg', 3200);
-  if (t === 'pluck') { if (!sound.on) $('#sound').click(); hint('drag across the cords', 3600); };
+  if (t === 'pluck') { if (!sound.on) $('#sound').click(); hint('drag across the cords to play', 3600); };
 }
 /* a hand on the board: from here on nothing moves by itself */
-function hands() { S.touched = true; clearTimeout(S.later); }
+function hands() { if (!S.touched && S.first) hint(''); S.touched = true; clearTimeout(S.later); }
 
 let hintT; export function hint(t, ms) { const h = $('#hint'); clearTimeout(hintT); if (t) h.textContent = t; h.classList.toggle('on', !!t); if (ms) hintT = setTimeout(() => h.classList.remove('on'), ms); }
 function closePops(back) { for (const [b, p] of [['#save', '#savebox'], ['#help', '#helpbox']]) { if (back && !$(p).hidden) $(b).focus(); $(p).hidden = true; $(b).setAttribute('aria-expanded', false); } app.classList.remove('popped'); }
@@ -976,5 +979,6 @@ const show = first && !asked && (called || !liked) && !query.has('plate'), want 
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
 if (show) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); }
 else if (want && want !== 'print') later_(900, () => setMat(want));
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint(called ? 'now write yours' : 'write your name, or pull a cord', 6000); }, show ? 8600 : 4600);
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'write your name, or pull a cord')); }, 2600);
+$('details').open = small();
 window.ahof = { S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };
