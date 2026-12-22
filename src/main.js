@@ -104,6 +104,16 @@ function fit3d(tilt) {
   Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy });
   return (view.solid = { ...stage.fit(tilt, view.base, view.area, e, 2.1), key });
 }
+/* A pile that grows taller changes the fit. Never under the hand: the view waits, then glides. */
+let cam = null;
+function glide(tilt, dt) {
+  const q = fit3d(tilt), why = tilt.map((v) => v.toFixed(3)).join();
+  if (!cam || cam.base !== view.base || cam.why !== why || calm.matches) return (cam = { k: q.k, ox: q.ox, oy: q.oy, base: view.base, why });
+  if (hold) return cam;
+  const far = Math.max(Math.abs(q.k - cam.k) * 600, Math.abs(q.ox - cam.ox), Math.abs(q.oy - cam.oy)), f = far < 0.05 ? 1 : 1 - Math.exp(-dt * 7);
+  for (const k of ['k', 'ox', 'oy']) cam[k] += (q[k] - cam[k]) * f;
+  cam.going = f < 1; return cam;
+}
 const flatAt = (x, y) => ({ x: (x - view.ox) / view.k + view.cx, y: (y - view.oy) / view.k + view.cy });
 const toBoard = (x, y) => { const p = look.rise > 0.04 && stage && stage.pick(x, y, hold ? hold.z : (stage.top || 0) * 0.55); return p && Number.isFinite(p.x + p.y) ? p : flatAt(x, y); };
 const toScreen = (x, y, z) => (look.rise > 0.04 && stage ? stage.project(x, y, z ?? (stage.top || 0)) : [(x - view.cx) * view.k + view.ox, (y - view.cy) * view.k + view.oy]);
@@ -502,15 +512,15 @@ function tick(t) {
     }
   }
   if (!dirty) return;
-  draw(t); dirty = geo = false;
+  draw(t, dt); dirty = !!(cam && cam.going && look.rise > 0); geo = false;
 }
 
-function draw(t) {
+function draw(t, dt) {
   const s = scene(t), flat = 1 - Math.min(1, Math.max(0, (look.rise - 0.02) / 0.2));
   if (stage && look.rise > 0) {
     const up = look.rise, w = Math.max(0, (up - 0.15) / 0.85), tall = small() && view.h > view.w, base = [tall ? 0.42 : 0.5, tall ? 0.1 : 0.2];
     if (geo) stage.stack(s.items.filter((i) => !i.c.hide && i.segs.length), s.pegs);
-    const q = fit3d([base[0] + look.lean, base[1] + look.spin]), z = look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2, mix = (a, b) => a + (b - a) * w;
+    const q = glide([base[0] + look.lean, base[1] + look.spin], dt), z = look.zoom, [ax, ay, aw, ah] = view.area, mx = ax + aw / 2, my = ay + ah / 2, mix = (a, b) => a + (b - a) * w;
     stage.tilt = [w * (base[0] + look.lean + look.py * -0.07), w * (base[1] + look.spin + look.px * 0.07)];
     stage.rise = Math.max(0.04, up);
     Object.assign(stage.view, { w: view.w, h: view.h, cx: view.cx, cy: view.cy, k: mix(view.base.k, q.k) * z, ox: mx + (mix(view.base.ox, q.ox) - mx) * z + look.dx, oy: my + (mix(view.base.oy, q.oy) - my) * z + look.dy });
