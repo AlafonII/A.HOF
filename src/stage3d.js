@@ -198,11 +198,11 @@ export class Stage {
   cordMat() {
     const m = new MeshPhysicalMaterial({ roughness: 0.72, normalMap: this.braid, sheen: 0.6, sheenRoughness: 0.5, specularIntensity: 0.45, shadowSide: DoubleSide });
     m.normalScale.set(1.1, 1.1);
-    m.uPulse = { value: 0 }; m.uOn = { value: 1 }; m.uClear = { value: 0 }; m.uGain = { value: 2.7 };
+    m.uPulse = { value: 0 }; m.uOn = { value: 1 }; m.uClear = { value: 0 }; m.uGain = { value: 2.7 }; m.uFat = { value: 0 };
     m.onBeforeCompile = (s) => {
-      s.uniforms.uLit = this.uLit; s.uniforms.uDay = this.uDay; s.uniforms.uPulse = m.uPulse; s.uniforms.uOn = m.uOn; s.uniforms.uClear = m.uClear; s.uniforms.uGain = m.uGain;
+      s.uniforms.uLit = this.uLit; s.uniforms.uDay = this.uDay; s.uniforms.uPulse = m.uPulse; s.uniforms.uOn = m.uOn; s.uniforms.uClear = m.uClear; s.uniforms.uGain = m.uGain; s.uniforms.uFat = m.uFat;
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vB; varying vec3 vN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvB = position; vN = normal;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn; uniform float uClear; uniform float uGain; uniform vec3 uDay; varying vec3 vB; varying vec3 vN;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit; uniform float uPulse; uniform float uOn; uniform float uClear; uniform float uGain; uniform float uFat; uniform vec3 uDay; varying vec3 vB; varying vec3 vN;')
         .replace('#include <map_fragment>', `#include <map_fragment>
           vec4 weave = texture2D(normalMap, vNormalMapUv); float deep = weave.a;
           diffuseColor.rgb *= mix((.5 + .62 * smoothstep(0., .95, deep)), 1., uLit);`)
@@ -215,6 +215,8 @@ export class Stage {
           vec3 hue = diffuseColor.rgb;
           // clear glass is bright in the middle, coated glass is the same all across
           vec3 neon = hue * (.3 * hue + .7) * mix(.3 + .95 * facing * facing, .22 + 1.02 * facing * facing, uClear) * uGain * mix(1.25, 1.1, uClear) + hue * .12;
+          // a wide tube: deep colour at the edge, the discharge a hot line down the middle
+          neon = mix(neon, hue * (.5 * hue + .5) * (.2 + .5 * facing * facing + 1.5 * pow(facing, 9.)) * uGain + hue * .06, uFat * .85);
           float line = smoothstep(.05, .0, abs(facing - .62)) * step(0., vN.y) * .05 + pow(1. - facing, 4.) * .12;
           totalEmissiveRadiance += (neon * (.012 + .988 * uOn) * (1. + .5 * uPulse) + line * (.15 + .85 * uOn)) * uLit;
           totalEmissiveRadiance += hue * uDay * (1. - uLit) * (1. - clamp(vN.z, -1., 1.)) * .16 * smoothstep(-2., 14., vB.z);
@@ -516,7 +518,7 @@ export class Stage {
         const key = still ? [sigOf(it), sig, cutSig, up, o, it.part ?? 1, qn, v.cx, v.cy, glass, op && it.gap].join() : 0;
         if (!key || tube.key !== key) tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1, SQUASH + (1 - SQUASH) * glass, bends);
         tube.key = key; const m = tube.mesh.material;
-        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1; m.uGain.value = 2.7 * Math.max(0.58, Math.min(1.1, 24 / Math.max(k.w, 1) * this.stop)); m.uClear.value = col.r > 0.5 && col.b < 0.12 && col.g < 0.6 ? 1 : 0;
+        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1; m.uGain.value = 2.7 * Math.max(0.58, Math.min(1.1, 24 / Math.max(k.w, 1) * this.stop)); m.uFat.value = Math.max(0, Math.min(1, (k.w - 20) / 14)); m.uClear.value = col.r > 0.5 && col.b < 0.12 && col.g < 0.6 ? 1 : 0;
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;
