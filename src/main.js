@@ -2,6 +2,7 @@ import * as band from './band.js';
 import { SHEETS, PLATES, PITCH, plate, weave, cord } from './compose.js';
 import { paintArt, paintPegs, itemsOf } from './print.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
+import { write, lines, clean } from './letters.js';
 import * as sound from './sound.js';
 import { save } from './export.js';
 
@@ -43,7 +44,7 @@ function step(from, to) {
   settle(); stop(); commit();
   if (!from.length) return;
   mine(); const [t, at] = from.pop(); to.push([now, at]);
-  now = t; S.doc = decode(t); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null;
+  unsay(); now = t; S.doc = decode(t); S.at = Math.min(at, S.doc.boards.length - 1); S.sel = null;
   fit = true; keep(); ui(); touch();
 }
 const touch = () => { dirty = geo = true; };
@@ -51,9 +52,10 @@ const touch = () => { dirty = geo = true; };
 /* ---- fitting the board into the free part of the window ---- */
 /* the free rectangle: [top, right, bottom, left] taken by the interface */
 function margins(w, h, sheet) {
+  if (app.classList.contains('writing')) return [72, 18, Math.max(0, innerHeight - (window.visualViewport?.height || innerHeight)) + 16, 18];
   if (app.classList.contains('bare')) return [h * 0.05, w * 0.05, h * 0.05, w * 0.05];
   if (innerHeight < 520 && w > innerHeight) return [10, app.classList.contains('editing') ? (w < 740 ? 256 : 316) : 164, 34, app.classList.contains('editing') ? 176 : 164];
-  if (small()) return sheet ? [54, 18, 8, 18] : [58, 18, S.doc.boards.length > 1 ? 240 : 186, 18];
+  if (small()) return sheet ? [54, 18, 8, 18] : [58, 18, S.doc && S.doc.boards.length > 1 ? 240 : 186, 18];
   const side = w >= 1700 ? 330 : 264;
   const wide = w >= 2200 ? 420 : side;
   return [80, wide, 100, w >= 1200 ? wide : Math.max(150, w * 0.15)]; // even on both sides, so the board sits in the middle of the page
@@ -72,11 +74,18 @@ function frameView() {
   dpr = Math.min(2, devicePixelRatio || 1);
   if (pc.width !== Math.round(w * dpr) || pc.height !== Math.round(h * dpr)) { oc.width = pc.width = Math.round(w * dpr); oc.height = pc.height = Math.round(h * dpr); if (stage) stage.resize(w, h, dpr); }
   const pad = margins(w, h, sheet);
+  const was = S.soft && view.base ? { ...view } : null; S.soft = false;
   const [x0, y0, x1, y1] = extent(), aw = Math.max(40, w - pad[1] - pad[3]), ah = Math.max(40, h - pad[0] - pad[2]);
   const k = Math.min(aw / (x1 - x0), ah / (y1 - y0), 2.1);
   view.area = [pad[3], pad[0], aw, ah];
   Object.assign(view, { w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k, ox: pad[3] + aw / 2, oy: pad[0] + ah / 2 });
   view.base = { k: view.k, ox: view.ox, oy: view.oy }; view.solid = null;
+  // while you write, the board grows under a camera that glides after it
+  if (was) {
+    const dx = view.cx - was.cx, dy = view.cy - was.cy, a = { k: was.k, ox: was.ox + dx * was.k, oy: was.oy + dy * was.k }, b = view.base, t0 = performance.now();
+    view.slid = [dx, dy]; Object.assign(view, a);
+    S.tasks.push(() => { if (b !== view.base) return false; const u = calm.matches ? 1 : Math.min(1, (performance.now() - t0) / 420), e = 1 - (1 - u) ** 3; for (const k of ['k', 'ox', 'oy']) view[k] = a[k] + (b[k] - a[k]) * e; touch(); return u < 1; });
+  } else view.slid = null;
   zoomed();
 }
 /* pinch, wheel and two-finger pan sit on top of the fitted view */
@@ -108,6 +117,7 @@ function fit3d(tilt) {
 let cam = null;
 function glide(tilt, dt) {
   const q = fit3d(tilt), why = tilt.map((v) => v.toFixed(3)).join();
+  if (cam && view.slid) { cam.ox += view.slid[0] * cam.k; cam.oy += view.slid[1] * cam.k; cam.base = view.base; view.slid = null; }
   if (!cam || cam.base !== view.base || cam.why !== why || calm.matches) return (cam = { k: q.k, ox: q.ox, oy: q.oy, base: view.base, why });
   if (hold) return cam;
   const far = Math.max(Math.abs(q.k - cam.k) * 600, Math.abs(q.ox - cam.ox), Math.abs(q.oy - cam.oy)), f = far < 0.05 ? 1 : 1 - Math.exp(-dt * 7);
@@ -429,26 +439,65 @@ pc.addEventListener('dblclick', (e) => {
 
 /* ---- bringing in a whole new drawing: the old one unravels, the new one weaves itself ---- */
 function enter(doc, auto) {
+  unsay();
   hint(''); if (S.doc) { settle(); stop(); }
   if (S.doc && !calm.matches) S.ghosts = itemsOf(B()).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
   S.doc = doc; S.at = 0; S.sel = null; fit = true; look.zoom = 1;
   weaveIn();
   if (auto && doc.boards.length > 1 && !calm.matches) S.later = setTimeout(play, 1500);
 }
-function weaveIn() {
+function weaveIn(list = B().cords, wait = 120) {
   if (calm.matches) return touch();
-  const list = B().cords, t0 = performance.now(), each = Math.min(1150, 600 + list.length * 90), gap = 190;
+  const t0 = performance.now(), each = Math.min(1150, 600 + list.length * 90), gap = 190;
   list.forEach((c) => (c.part = 0));
   S.tasks.push(() => {
     const t = performance.now() - t0; let more = false;
     list.forEach((c, i) => {
       if (c.part === undefined) return;
-      const u = Math.min(1, Math.max(0, (t - 120 - i * gap) / each)), was = c.part;
+      const u = Math.min(1, Math.max(0, (t - wait - i * gap) / each)), was = c.part;
       c.part = u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2;
       if (u >= 1) { c.part = undefined; if (was < 1) ring(c, 12, 0.6); } else more = true;
     });
     touch(); return more;
   });
+}
+
+/* ---- writing: a word, letter by letter, in whatever material is showing ---- */
+const say = $('#say'), GOOD = { white: [0, 1, 2, 3, 4, 5], black: [0, 2, 3, 5, 6], yellow: [1, 3, 5, 4, 6], blue: [0, 1, 2, 3, 5], stone: [0, 1, 2, 4, 5] };
+const free = () => { const [t, r, b, l] = margins(innerWidth, innerHeight, false); return Math.max(40, innerWidth - l - r) / Math.max(40, innerHeight - t - b); };
+const wordDoc = (t, sheet = 'white') => write(t, free(), { inks: GOOD[sheet], sheet });
+function unsay() { if (say.value || S.word) { say.value = ''; S.word = S.before = null; pill(); } }
+function pill() { $('#weave').textContent = app.classList.contains('writing') ? 'done' : say.value.trim() ? 'send' : 'weave'; }
+function spell(raw) {
+  const t = clean(raw), had = S.word || '';
+  if (t.trim() === had.trim()) return;
+  hands(); settle(); stop(); if (S.sel) pick(null);
+  if (!S.before) S.before = encode(S.doc);
+  if (!t.trim()) { S.doc = decode(S.before); S.at = Math.min(S.at, S.doc.boards.length - 1); S.word = null; S.soft = fit = true; later(); touch(); return; }
+  const A = [...had].filter((c) => c !== ' '), Z = [...t].filter((c) => c !== ' '); let same = 0; while (same < A.length && A[same] === Z[same]) same++;
+  S.ghosts = []; S.doc = wordDoc(t, S.doc.sheet); S.at = 0; S.word = t; S.lines = lines(t, free()).join('/'); S.code = encode(S.doc); S.soft = fit = true;
+  weaveIn(B().cords.filter((c) => c.at >= same), 0); later(); touch();
+}
+/* a link anyone can read: ?w=alex. A drawing that was changed since travels whole. */
+function linkTo() {
+  const base = location.href.split(/[?#]/)[0], w = S.word && encode(wordDoc(S.word, 'white')) === encode(S.doc) && S.word.trim();
+  return w ? base + '?w=' + encodeURIComponent(w.toLowerCase()).replace(/%20/g, '+') : base + '#' + toHash(S.doc, S.mat);
+}
+async function send() {
+  settle(); const url = linkTo();
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) { try { await navigator.share({ url }); } catch { /* closed */ } return; }
+  try { await navigator.clipboard.writeText(url); hint('link copied. send it to them', 3000); } catch { prompt('copy this link', url); }
+}
+function writing(on) {
+  if (on === app.classList.contains('writing')) return;
+  app.classList.toggle('writing', on); pill(); S.soft = fit = true; dirty = true;
+  if (!on) { clearTimeout(timer); commit(); relay(); }
+}
+/* the free space changed shape: break the lines again */
+function relay() {
+  if (!S.word || S.doc.boards.length > 1) return;
+  const L = lines(S.word, free()).join('/'); if (L === S.lines || now !== S.code) return;
+  S.lines = L; S.doc = wordDoc(S.word, S.doc.sheet); S.code = now = encode(S.doc); S.soft = fit = true; keep(); touch();
 }
 
 /* ---- boards ---- */
@@ -683,12 +732,12 @@ function setSize(r) {
 function grow(k, d) {
   settle(); stop(); let { cols, rows } = S.doc; if (!cols) cols = rows = 5;
   if (k === 'cols') cols += d; else rows += d;
-  if (cols < 2 || rows < 2 || cols > 14 || rows > 14) return;
+  if (cols < 2 || rows < 2 || (d > 0 && (cols > 14 || rows > 14))) return;
   regrid(S.doc, cols, rows); S.sel = null; fit = true; commit();
 }
 let last_plate = 0;
 function reweave() {
-  settle(); stop();
+  unsay(); settle(); stop();
   const b = B(), { cols, rows } = S.doc; if (!cols) return;
   if (look.zoom > 1) straighten();
   const old = itemsOf(b).filter((i) => i.segs.length && i.c.style !== 'solid').map((i) => ({ ...i, part: 1, ghost: true }));
@@ -704,7 +753,7 @@ function usePlate(i) {
   Object.assign(S.next, { ink: p.inks[0], w: p.w || 26, style: p.style || 'line', neg: false, echo: p.echo || 0 });
   colours(); commit(); ui(); hint('');
 }
-function clear() { settle(); stop(); S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
+function clear() { unsay(); settle(); stop(); S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
 function drop() { if (!S.sel) return; const c = S.sel; settle(); B().cords = B().cords.filter((q) => q !== c); if (c.style !== 'solid' && c.nodes.length) S.ghosts.push({ ...itemsOf({ cords: [c], pegs: B().pegs })[0], part: 1, ghost: true }); S.sel = null; commit(); }
 function shift(end) { if (!S.sel) return; const c = S.sel, L = B().cords.filter((q) => q !== c); if (end) L.push(c); else L.unshift(c); B().cords = L; commit(); }
 const TOLD = {};
@@ -736,7 +785,13 @@ function build() {
   $('#r').oninput = (e) => setSize(+e.target.value);
   $('#undo').onclick = () => step(past, future); $('#redo').onclick = () => step(future, past);
   $('#front').onclick = () => shift(true); $('#back').onclick = () => shift(false); $('#del').onclick = drop;
-  $('#clear').onclick = clear; $('#weave').onclick = reweave;
+  $('#clear').onclick = clear;
+  $('#weave').onclick = () => (app.classList.contains('writing') ? say.blur() : say.value.trim() ? send() : reweave());
+  say.oninput = () => { if (!say.isComposing) { spell(say.value); pill(); } };
+  say.onfocus = () => { hint(''); closePops(); if (small()) writing(true); };
+  say.onblur = () => writing(false);
+  say.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); say.blur(); } };
+  window.visualViewport?.addEventListener('resize', () => { if (app.classList.contains('writing')) { S.soft = fit = true; dirty = true; scrollTo(0, 0); } });
   $('#sound').onclick = () => { const on = sound.toggle(); press($('#sound'), on); if (on) { B().cords.forEach((c, i) => setTimeout(() => ring(c, 10, 0.7), i * 130)); hint('every cord is a string', 3200); } };
   $('#save').onclick = () => S.saving ? (S.saving.stop = true) : pop('#save', '#savebox'); $('#help').onclick = () => pop('#help', '#helpbox');
   $('#edit').onclick = () => { const on = app.classList.toggle('editing'); hint(''); $('#edit').textContent = on ? 'done' : 'edit'; $('#edit').setAttribute('aria-expanded', on); fit = true; };
@@ -765,7 +820,7 @@ function build() {
       ' ': () => (S.play ? stop() : play()), delete: drop, backspace: drop, 0: straighten, h: () => { if (embed) return; app.classList.toggle('bare'); fit = true; }, escape: () => { if (S.saving) { S.saving.stop = true; return; } const o = app.classList.contains('popped'); closePops(true); if (o) return; cancel(); S.path = []; if (app.classList.contains('bare') && !embed) { app.classList.remove('bare'); fit = true; } pick(null); } }[k];
     if (f) { e.preventDefault(); f(); }
   });
-  addEventListener('resize', () => { fit = true; dirty = true; });
+  addEventListener('resize', () => { fit = true; dirty = true; if (!app.classList.contains('writing')) relay(); });
   addEventListener('hashchange', () => { if (!openLink() && S.guest && past.length) step(past, future); }); // back brings your own drawing back
   pc.addEventListener('focus', () => { if (pc.matches(':focus-visible') && S.key == null) { S.key = B().pegs.findIndex((g) => !g.off); dirty = true; } });
   pc.addEventListener('blur', () => { dirty = true; });
@@ -794,7 +849,7 @@ async function doSave(kind) {
   closePops(); settle();
   if (kind === 'open') return $('#file').click();
   if (kind === 'link') {
-    const url = location.href.split(/[?#]/)[0] + '#' + toHash(S.doc, S.mat);
+    const url = linkTo();
     try { await navigator.clipboard.writeText(url); hint('link copied', 2200); } catch { prompt('copy this link', url); }
     return;
   }
@@ -823,7 +878,9 @@ let saved = null, first = true;
 try { const t = localStorage.getItem('ahof'); if (t) saved = { mat: { p: 'print', c: 'cord', l: 'light' }[t[0]], doc: decode(t.slice(2)) }; } catch { /* start fresh */ }
 let liked = null; try { liked = { p: 'print', c: 'cord', l: 'light' }[localStorage.getItem('ahof-mat')]; } catch { /* no storage */ }
 const asked = query.get('mat'), upright = small() && innerHeight > innerWidth;
+const called = clean(query.get('w') || '').trim(); // a word someone sent
 if (openLink()) first = false;
+else if (called) { S.guest = true; enter(wordDoc(called)); S.word = called; S.lines = lines(called, free()).join('/'); S.code = encode(S.doc); }
 else if (saved && !query.has('fresh') && !query.has('plate')) { enter(saved.doc); first = false; }
 else {
   last_plate = Math.max(0, PLATES.findIndex((q) => q.id === query.get('plate')));
@@ -835,9 +892,9 @@ if (embed) { app.classList.add('bare', 'embed'); pc.addEventListener('click', ()
 if (!now) now = encode(S.doc); colours(); ui();
 requestAnimationFrame(tick);
 // the opening: it weaves as print, stands up, and the lights go out. A hand on anything stops the show.
-const show = first && !asked && !liked && !query.has('plate'), want = asked || liked || (first ? 'cord' : saved && saved.mat);
+const show = first && !asked && (called || !liked) && !query.has('plate'), want = asked || (!called && liked) || (first ? 'cord' : saved && saved.mat);
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
 if (show) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); }
 else if (want && want !== 'print') later_(900, () => setMat(want));
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint('pull a cord round some pegs', 6000); }, show ? 8600 : 4600);
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint(called ? 'now write yours' : 'write your name, or pull a cord', 6000); }, show ? 8600 : 4600);
 window.ahof = { S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };
