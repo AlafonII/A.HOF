@@ -65,7 +65,7 @@ function nextLayerId() {
 // The blend a new (auto) layer should use for the current background. On a LIGHT
 // canvas, MULTIPLY gives true subtractive / overprint mixing (blue+yellow->green,
 // yellow+red->orange). On a DARK canvas, multiply would turn light shapes black
-// and hide them — white-on-black being the worst case — so we default to SCREEN
+// and hide them, white-on-black being the worst case, so we default to SCREEN
 // (additive), which keeps light shapes visible and still mixes overlaps.
 function autoBlendForBg() {
   return currentColors.bgMain[2] < 50 ? "screen" : "multiply";
@@ -85,7 +85,7 @@ function makeLayer(name) {
     // Per-layer ink: when set, every shape on the layer renders in this colour
     // (HSB array). null => each shape keeps its own colour.
     color: null,
-    // Per-layer line width — every (non-frozen) shape on the layer draws at this
+    // Per-layer line width, every (non-frozen) shape on the layer draws at this
     // width. Seeds from the current Style line-width slider when available.
     lineWidth:
       uiElements && uiElements.strokeSlider
@@ -158,7 +158,7 @@ function moveLayer(id, dir) {
 // Add a new layer on top and make it active. The new layer starts as an
 // independent COPY of the previously active layer's current peg layout (circles
 // + any edits, e.g. a deleted peg), so you can build variations off the last
-// arrangement. After creation the two layers are fully independent — the copies
+// arrangement. After creation the two layers are fully independent, the copies
 // are plain circles (not the regenerating peg-grid), so deleting one on either
 // layer never touches the other.
 function addLayer() {
@@ -203,7 +203,7 @@ function deleteLayer(id) {
   if (i < 0) return;
   layers.splice(i, 1);
   const fallback = layers[Math.min(i, layers.length - 1)].id;
-  // Delete the shapes AND pegs that lived on this layer — they go away with the
+  // Delete the shapes AND pegs that lived on this layer, they go away with the
   // layer instead of being moved onto a remaining layer. (Shared pegs with no
   // layer, layerId == null, are kept.)
   for (const f of frames) {
@@ -245,7 +245,7 @@ const gridSettings = {
   rows: 5,
   cols: 5,
   cellSize: 25,
-  // Snap/reference grid cell size — independent of the peg spacing, so grid
+  // Snap/reference grid cell size, independent of the peg spacing, so grid
   // density is adjustable while the pegboard stays put.
   snapCell: 40,
 };
@@ -266,7 +266,7 @@ const interactionState = {
   showGrid: false,
   // The circle currently being dragged out by the Circle tool (radius drag).
   newCircle: null,
-  // Active line drag: {rope, translate} — translate=true moves a free-floating
+  // Active line drag: {rope, translate}, translate=true moves a free-floating
   // line bodily; otherwise the cursor is a pinned contact the string wraps.
   ropeDrag: null,
   poleInteractionTarget: null,
@@ -357,7 +357,7 @@ const currentColors = {
   link: [5, 79, 95], // accent
   // Contrast colour for construction guides (poles, snap grid, default-coloured
   // shapes). Recomputed from the background brightness so guides stay legible on
-  // any background — light guides on a dark canvas, dark guides on a light one.
+  // any background, light guides on a dark canvas, dark guides on a light one.
   guide: [210, 10, 20],
 };
 
@@ -436,7 +436,7 @@ function setup() {
 
   // The canvas must fill its container. Because the grid layout can still be
   // settling when setup() runs (the right panel reflows into place), the first
-  // measurement can be wrong — so keep the canvas in sync with its container
+  // measurement can be wrong, so keep the canvas in sync with its container
   // via a ResizeObserver and on window resize.
   if (window.ResizeObserver) {
     new ResizeObserver(fitCanvasToContainer).observe(container);
@@ -465,7 +465,7 @@ function fitCanvasToContainer() {
   if (typeof hasActiveGeneratedGrid === "function" && hasActiveGeneratedGrid()) {
     fitPegSpacingToCanvas();
     initializePoles();
-    // A layout-driven refit on a virgin session must REBASE history — the
+    // A layout-driven refit on a virgin session must REBASE history, the
     // setup-time baseline was captured for the pre-layout container size and
     // restoring it would paste a tiny corner board (the undo-corruption bug).
     if (undoStack.length <= 1 && redoStack.length === 0) resetUndo();
@@ -670,7 +670,7 @@ function contextHTML() {
   if (selectedRope) {
     return '<span class="ctx-chip ctx-title">Line</span>';
   }
-  // No tool shows a hint chip — the top-left bar stays empty (and hidden) when a
+  // No tool shows a hint chip, the top-left bar stays empty (and hidden) when a
   // tool is selected with nothing on the canvas selected, so only real selection
   // controls ever appear there. (The Export button lives separately, top-right.)
   return "";
@@ -762,7 +762,7 @@ function updateContextBar() {
     ctxSignature = sig;
     bar.innerHTML = contextHTML();
     wireContextInputs();
-    // Selection changed — mirror the (de)selected shape into the Shape panel
+    // Selection changed, mirror the (de)selected shape into the Shape panel
     // and swap the inspector to the matching context.
     syncShapeControls();
     updateInspector();
@@ -992,7 +992,7 @@ function setRecordingMode(on) {
 }
 
 // Renders the current board into a buffer at EXACTLY the preset's pixel size
-// (the artboard scaled to fit) and downloads it — a capture-ready still.
+// (the artboard scaled to fit) and downloads it, a capture-ready still.
 function captureRecordingFrame() {
   const p = recording.preset;
   const W = p.w || Math.round(width);
@@ -1046,7 +1046,7 @@ function updateDynamicRanges() {
     setRange("all-diameter-slider", 10, Math.round(Math.min(width, height) * 0.6));
   }
   // Peg spacing: up to the largest spacing whose rows×cols block still fits
-  // the artboard — beyond that the board can't grow, so the slider stops there.
+  // the artboard, beyond that the board can't grow, so the slider stops there.
   const maxS = Math.max(24, Math.round(fitPegSpacing()));
   setRange("grid-spacing-slider", 12, maxS);
   // A single placed circle may grow until it spans a third of the artboard.
@@ -1082,7 +1082,7 @@ function loadFrame(i) {
   selectedPoles = [];
   selectedRope = null;
   // Frames can share identical peg layouts, so the change-signature can't be
-  // trusted across a switch — force one fresh solve of this frame's ropes.
+  // trusted across a switch, force one fresh solve of this frame's ropes.
   lastGeometrySig = null;
   resetUndo();
   rebuildFrameStrip();
@@ -1371,7 +1371,7 @@ function morphPair(a, b, t) {
 }
 
 // --- Drawing Functions ---
-// Draws the background reference image (editing view only — see bgImage). When
+// Draws the background reference image (editing view only, see bgImage). When
 // in background-edit mode, a dashed frame shows it's the thing being moved.
 function drawBackgroundImage() {
   if (!bgImage.visible || !bgImage.img) return;
@@ -1435,7 +1435,7 @@ function obstaclesFor(rope, polesList, pad) {
 }
 
 // Cheap change signature over everything that affects the wraps. While it is
-// unchanged, settled ropes sleep — the steady state does zero physics work and
+// unchanged, settled ropes sleep, the steady state does zero physics work and
 // therefore cannot drift, shake or burn CPU.
 let lastGeometrySig = null;
 function polesSignature(pad) {
@@ -1605,7 +1605,7 @@ function drawCreatePoleCrosshair() {
   if (interactionState.tool !== "circle") return;
   if (interactionState.newCircle) return; // already placing one
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
-  // Over a selectable object the tool is "deactivated" — hide the ghost so it's
+  // Over a selectable object the tool is "deactivated", hide the ghost so it's
   // clear no circle will be dropped here.
   if (selectableAtPoint(mouseX, mouseY)) return;
 
@@ -1769,7 +1769,7 @@ function updateUIText() {
   const toolInfo = {
     select: "Drag circles to move (guides snap) · grab a line to reshape it",
     circle: "Click to drop a circle · drag out to set its radius",
-    pen: "Drag a loose loop around pegs — it pulls itself taut around them",
+    pen: "Drag a loose loop around pegs, it pulls itself taut around them",
   };
 
   uiElements.textSelectedMode.textContent = toolNames[interactionState.tool] || "";
@@ -2043,7 +2043,7 @@ function syncRailToggles() {
 // --- Shape Operations (colour / subtract / shift) ---
 
 // Toggle the selected shape between solid and "negative" (subtracts itself from
-// shapes underneath — e.g. punch a circle out of a square).
+// shapes underneath, e.g. punch a circle out of a square).
 function toggleSubtractSelected() {
   if (!selectedRope) return;
   selectedRope.inverted = !selectedRope.inverted;
@@ -2065,7 +2065,7 @@ function shiftSelected(dx, dy) {
 // Tweakable parameters for the random generator (Random panel):
 //  - weave: 0..1, how deep the boundary dips between pegs (higher = more
 //    interwoven / threads further in toward the pegs).
-//  - detail: harmonic count — higher = more lobes / a more intricate boundary.
+//  - detail: harmonic count, higher = more lobes / a more intricate boundary.
 //  - coverage: 0..1, the largest fraction of the layer's pegs a shape may span
 //    (lower = smaller, more local shapes).
 const randomSettings = {
@@ -2076,18 +2076,18 @@ const randomSettings = {
   // stack interwoven wraps into a dense, layered composition.
   density: 3,
   // "active" = only the selected layer; "all" = every non-depth layer (each keeps
-  // its own colour / line width — only the shape changes).
+  // its own colour / line width, only the shape changes).
   scope: "active",
   // Colour behaviour for generated shapes (palette = process-ink palette):
-  //  "keep"    — each layer keeps its own colour (only the shape changes);
-  //  "varied"  — a random palette colour per layer, all different;
-  //  "uniform" — one random palette colour applied to every target layer.
+  //  "keep"   , each layer keeps its own colour (only the shape changes);
+  //  "varied" , a random palette colour per layer, all different;
+  //  "uniform", one random palette colour applied to every target layer.
   colourMode: "keep",
 };
 
 // Adds ONE random woven shape per TARGET layer. The scope setting decides the
 // targets: "active" = just the selected layer; "all" = every non-depth layer. In
-// every case each shape keeps its layer's presets — only the SHAPE changes:
+// every case each shape keeps its layer's presets, only the SHAPE changes:
 // colour stays the layer's own colour (so a red layer stays red, a blue layer
 // stays blue), line width is the layer's, opacity the active per-shape value.
 // Pressing again first DELETES the random shapes it put on the target layers, so
@@ -2337,7 +2337,7 @@ function initRandomControls() {
 
 // --- Depth grids (brightness falloff) ---
 // A depth grid stacks copies of the current shapes behind the live "front"
-// layer, each step pushed deeper, fading toward the background colour — the way
+// layer, each step pushed deeper, fading toward the background colour, the way
 // the black-and-white reference fakes depth: bright in front, progressively
 // darker toward the back. The copies are frozen (no physics) so they hold still.
 const depthGrid = {
@@ -2380,7 +2380,7 @@ function clearDepthGridSilent() {
 // active/front layer: `steps` progressively darker, offset, rotated FROZEN
 // copies, deepest first. Front stays brightest; each copy fades toward the
 // background colour (the brightness‑falloff depth fake of the B&W reference).
-// `silent` skips the undo snapshot — used while a slider is being dragged.
+// `silent` skips the undo snapshot, used while a slider is being dragged.
 function buildDepthGrid(silent) {
   clearDepthGridSilent();
   const source = ropes.filter((r) => !r.frozen);
@@ -2490,7 +2490,7 @@ function saveStateIfCalm() {
 
 // Restores a history snapshot. States captured at a different canvas size are
 // rescaled proportionally (pegs by position + radius, outlines likewise) and
-// every string re-solves exactly against the rescaled pegs — so history stays
+// every string re-solves exactly against the rescaled pegs, so history stays
 // valid across window resizes and the earliest (pre-layout) baseline can
 // never paste a tiny corner board.
 function applySnapshot(state) {
@@ -2637,7 +2637,7 @@ function clearPegs() {
 }
 
 // Two pegs are "shown together" (and so must not overlap) when they share a
-// layer — same layerId, or either is a shared/null-layer peg.
+// layer, same layerId, or either is a shared/null-layer peg.
 function polesShareLayer(a, b) {
   return a.layerId == null || b.layerId == null || a.layerId === b.layerId;
 }
@@ -2704,12 +2704,12 @@ function initializePoles() {
   // Keep manual circles and other layers' pegs; only (re)lay the active layer's
   // generated peg grid, so changing spacing/rows/cols updates it live without
   // wiping hand-placed circles. Existing generated pegs are REUSED (moved) so
-  // they keep their identity — strings wrapped around them follow the re-lay
+  // they keep their identity, strings wrapped around them follow the re-lay
   // instead of detaching.
   const reusable = poles.filter((p) => p.generated && poleOnActiveLayer(p));
   poles = poles.filter((p) => !(p.generated && poleOnActiveLayer(p)));
   // Cap the spacing so the whole rows×cols block always fits on screen with a
-  // side buffer — when there are many rows/columns the gap (and the pegs) scale
+  // side buffer, when there are many rows/columns the gap (and the pegs) scale
   // down proportionally instead of running off the canvas.
   const fit = fitPegSpacing();
   if (gridSettings.cellSize > fit) {
@@ -2768,7 +2768,7 @@ function mousePressed(event) {
   if (mouseButton !== LEFT) return;
   if (mouseX < 0 || mouseX > width || mouseY < 0 || mouseY > height) return;
   // Ignore presses on the floating UI (tool palette, top bar, export panel) that
-  // overlap the canvas — otherwise the Circle tool drops a peg behind a button
+  // overlap the canvas, otherwise the Circle tool drops a peg behind a button
   // when you click it, and the tool stays "active" over non-artboard chrome.
   if (event && event.target && mainCanvasEl && event.target !== mainCanvasEl)
     return;
@@ -2856,10 +2856,10 @@ function pressCircleTool() {
 }
 
 // Pen tool: if the cursor is over an existing line's outline, grab it and drag
-// it (same as the Select tool — e.g. to pull it over another circle). Otherwise
+// it (same as the Select tool, e.g. to pull it over another circle). Otherwise
 // begin a fresh trace.
 function pressPenTool() {
-  // Only grab an existing line when the press is right ON it — on a crowded
+  // Only grab an existing line when the press is right ON it, on a crowded
   // canvas a generous tolerance here steals the press and no trace starts.
   const hovered = ropeAtPoint(mouseX, mouseY, 6);
   if (hovered) {
@@ -3140,7 +3140,7 @@ function mouseReleased() {
     return;
   }
 
-  // Pen tool while tracing: turn the path into a taut line — but only if it
+  // Pen tool while tracing: turn the path into a taut line, but only if it
   // actually catches at least one circle. A line traced over empty space
   // attaches to nothing and is discarded. (If the pen was dragging an
   // existing outline instead, isDrawingRope is false and we fall through.)
@@ -3294,7 +3294,7 @@ function applyGridRadius(r) {
 }
 
 // Zooms the view toward the cursor so the world point under the pointer stays
-// fixed (exactly like Photoshop). Only the view changes — never the geometry.
+// fixed (exactly like Photoshop). Only the view changes, never the geometry.
 function mouseWheel(event) {
   if (animation.playing) return;
 
@@ -3321,7 +3321,7 @@ function mouseWheel(event) {
     return false;
   }
 
-  // Otherwise resize the selected circle(s) — capped so a circle can't grow into
+  // Otherwise resize the selected circle(s), capped so a circle can't grow into
   // its neighbours on the same layer.
   if (selectedPoles.length > 0 && interactionState.tool !== "pen") {
     for (const pole of selectedPoles) {
@@ -3355,7 +3355,7 @@ function toggleInteractionMode() {
 // never clipped at the edge.
 const EXPORT_MARGIN = 24;
 
-// Supersample factor for PNG export — the drawing is rendered this many times
+// Supersample factor for PNG export, the drawing is rendered this many times
 // larger (then capped by a max dimension) for a high-resolution, crisp PNG.
 const EXPORT_SCALE = 4;
 
@@ -3370,7 +3370,7 @@ function exportBox() {
 }
 
 // Paints the drawing into a graphics target, layer by layer (back to front),
-// honouring per-layer blend, opacity and visibility — so the export matches what
+// honouring per-layer blend, opacity and visibility, so the export matches what
 // is on screen exactly, including the multiply overprint. `offX/offY` shift world
 // coordinates into the (auto-sized) buffer.
 function paintExport(g, offX, offY) {
@@ -3395,14 +3395,14 @@ function paintExport(g, offX, offY) {
   ropes.forEach((r, i) => (r.selected = prevSelected[i]));
 }
 
-// PNG export — raster, auto-sized to the content, colour-accurate including the
+// PNG export, raster, auto-sized to the content, colour-accurate including the
 // multiply blend (the background is painted first so multiply overprints exactly
 // as on screen; negative cut-outs erase to genuine transparency).
 function exportPNG() {
   const box = exportBox();
   // Supersample the export to a much higher resolution for a crisp PNG. The
   // whole drawing is rendered scaled-up into a bigger buffer (vector curves +
-  // stroke widths scale cleanly), capped so the buffer stays sane — the vivid
+  // stroke widths scale cleanly), capped so the buffer stays sane, the vivid
   // software compositor keeps a per-pixel accumulator so it gets a tighter cap.
   const vivid = blendSettings.vivid;
   const MAX_DIM = vivid ? 2048 : 4096;
@@ -3437,7 +3437,7 @@ function exportPNG() {
   }
   // Save the offscreen buffer EXPLICITLY (it only ever contains the shapes, never
   // the construction circles/pegs). p5's save(graphics,…) can grab the main
-  // canvas on some browsers — which would leak the pegs into the PNG — so we
+  // canvas on some browsers, which would leak the pegs into the PNG, so we
   // download the buffer's own canvas via toBlob instead.
   const filename = "ahof_" + Date.now() + ".png";
   const done = () => setTimeout(() => g.remove && g.remove(), 0);
@@ -3754,7 +3754,7 @@ function exportGif() {
     animation.loop = prevLoop;
     stopAnimation();
     // p5's saveGif leaves a "Done. Downloading your GIF" notice on screen that
-    // never clears itself — sweep it shortly after (a few times, since the
+    // never clears itself, sweep it shortly after (a few times, since the
     // final message appears slightly after the promise resolves).
     dismissGifNotifications();
     [400, 1200, 2500].forEach((ms) => setTimeout(dismissGifNotifications, ms));
@@ -3805,14 +3805,14 @@ const TOUR_STEPS = [
     title: "Circle tool (C)",
     text:
       "Click anywhere to drop a free circle, drag outward to set its size. " +
-      "Free circles behave exactly like grid pegs — strings wrap them.",
+      "Free circles behave exactly like grid pegs, strings wrap them.",
     place: "right",
   },
   {
     target: () => document.querySelector('.tool-btn[data-tool="pen"]'),
     title: "Trace a line (P)",
     text:
-      "Drag a loose loop around a few pegs and let go — it pulls itself taut " +
+      "Drag a loose loop around a few pegs and let go, it pulls itself taut " +
       "around exactly the pegs you enclosed. Dip between pegs to thread " +
       "pockets. Grab any finished line and pull to reshape it.",
     place: "right",
@@ -3830,7 +3830,7 @@ const TOUR_STEPS = [
     title: "Tightness",
     text:
       "At 100 the string hugs the pegs; lower it and the whole line floats " +
-      "off them — a looser, rounder wrap. It interacts with peg spacing: " +
+      "off them, a looser, rounder wrap. It interacts with peg spacing: " +
       "slack lines between close pegs merge into soft blobs.",
     place: "left",
   },
@@ -3838,7 +3838,7 @@ const TOUR_STEPS = [
     target: () => document.getElementById("color-picker"),
     title: "Ink",
     text:
-      "Colour and opacity apply to the selected line — or to the next lines " +
+      "Colour and opacity apply to the selected line, or to the next lines " +
       "you draw. The overlap palette holds inks that stay bright where " +
       "translucent shapes cross. Draw negative cuts holes instead.",
     place: "left",
@@ -3847,7 +3847,7 @@ const TOUR_STEPS = [
     target: () => document.querySelector(".layers-dock"),
     title: "Layers",
     text:
-      "Each layer has its own colour, line width, opacity and blend mode — " +
+      "Each layer has its own colour, line width, opacity and blend mode, " +
       "and its own pegs. Click a row to work on that layer; lock 🔒 protects " +
       "it, drag rows to restack, double-click a name to rename.",
     place: "left",
@@ -3866,7 +3866,7 @@ const TOUR_STEPS = [
     target: () => document.getElementById("rail-grid"),
     title: "Snap grid (G)",
     text:
-      "Turns on a reference grid — pegs and circle sizes snap to it while " +
+      "Turns on a reference grid, pegs and circle sizes snap to it while " +
       "it's visible. A grid-cell slider appears in the Pegboard panel to " +
       "change its density.",
     place: "right",
@@ -3885,7 +3885,7 @@ const TOUR_STEPS = [
     title: "Recording mode",
     text:
       "Hides every scrap of UI and letterboxes the artboard to a preset " +
-      "aspect (9:16, 1:1, 16:9, iPhone…) — a clean, capture-ready frame for " +
+      "aspect (9:16, 1:1, 16:9, iPhone…), a clean, capture-ready frame for " +
       "screen recording. Esc exits; \u201ccapture\u201d saves a PNG at the exact " +
       "preset resolution.",
     place: "right",
@@ -3894,7 +3894,7 @@ const TOUR_STEPS = [
     target: () => document.getElementById("rail-help"),
     title: "That's the essentials",
     text:
-      "This button always brings back the walkthrough — or opens the manual, " +
+      "This button always brings back the walkthrough, or opens the manual, " +
       "which documents every function and how they combine. Have fun.",
     place: "right",
   },
@@ -4165,7 +4165,7 @@ function initTooltips() {
     "color-picker": "Colour for the selected shape (or new shapes)",
     "draw-negative-toggle": "Draw new shapes as cut-outs (negative space)",
     "threshold-slider":
-      "Tightness — 100 hugs the circles, lower floats the line off them",
+      "Tightness, 100 hugs the circles, lower floats the line off them",
     "stroke-slider": "Line width of the shapes",
     "grid-toggle": "Show the reference grid and snap to it  (g)",
     "offset-slider": "Rows of pegs created by “fill peg grid”",
@@ -4174,7 +4174,7 @@ function initTooltips() {
     "ui-clear-pegs": "Remove all pegs/circles (keeps the lines)",
     "ui-bg-upload": "Upload a background image to trace over (never exported)",
     "ui-bg-remove": "Remove the background reference image",
-    "bg-edit-toggle": "Move/resize the background — drag to move, scroll to resize",
+    "bg-edit-toggle": "Move/resize the background, drag to move, scroll to resize",
     "bg-snap-toggle": "Snap the background image to the grid while moving it",
     "bg-opacity-slider": "Background image opacity",
     "bg-scale-slider": "Background image size",
@@ -4192,13 +4192,13 @@ function initTooltips() {
     "ui-export-open": "Open the export panel (SVG, GIF, video)",
     "rnd-density-slider": "How many strands are generated per press",
     "rnd-weave-slider": "How much strands thread between pegs (reverse pockets)",
-    "rnd-detail-slider": "Crossings — higher shuffles the visiting order",
+    "rnd-detail-slider": "Crossings, higher shuffles the visiting order",
     "rnd-coverage-slider": "How much of the board each strand may span",
     "ui-random-shapes": "Generate random interwoven strands (replaces the last batch)",
     "shape-opacity-slider": "Opacity of the selected line (or of new lines)",
     "bg-color": "Artboard background colour",
-    "grid-spacing-slider": "Gap between peg centres — max is what still fits the artboard",
-    "all-diameter-slider": "Diameter of every circle — max is the largest non-overlapping size",
+    "grid-spacing-slider": "Gap between peg centres, max is what still fits the artboard",
+    "all-diameter-slider": "Diameter of every circle, max is the largest non-overlapping size",
     "grid-density-slider": "Snap-grid cell size (visible while the grid is on)",
     "stripe-toggle": "Split the line into parallel rails (wireframe mode)",
     "stripe-width-slider": "Width of each stripe rail",
@@ -4362,7 +4362,7 @@ function initLayersDepthAndCanvas() {
     });
   }
 
-  // Grid spacing / density — re-lays the peg grid live if one exists.
+  // Grid spacing / density, re-lays the peg grid live if one exists.
   const spacing = document.getElementById("grid-spacing-slider");
   if (spacing) {
     spacing.value = gridSettings.cellSize;
@@ -4480,7 +4480,7 @@ const INK_PALETTE = [
   "#16a34a", // green (cyan×yellow)
   "#f97316", // orange (magenta×yellow)
   "#7c3aed", // violet (cyan×magenta)
-  // Extended set — same luminous printing-ink style (Riso/screenprint), not pure
+  // Extended set, same luminous printing-ink style (Riso/screenprint), not pure
   // RGB primaries, so overlaps stay clean.
   "#00b3a4", // teal
   "#ff5a5f", // coral red
@@ -4580,7 +4580,7 @@ function layerNumber(l) {
 
 // Clean, always-sequential display name for a layer. Until the user renames it
 // by hand, a normal layer shows "Layer <n>" where n counts the non-depth layers
-// from back (1) to front — so deleting and re-adding layers never leaves gaps.
+// from back (1) to front, so deleting and re-adding layers never leaves gaps.
 function layerDisplayName(l) {
   if (l.userNamed) return l.name;
   if (l.isDepth) return "Depth";
@@ -4643,7 +4643,7 @@ function adoptActiveLayerInk() {
 
 // Remember the current activeColor as the active layer's ink, so re-selecting the
 // layer restores it (see adoptActiveLayerInk). Used by the colour picker and the
-// Colour-blending palette when NO single shape is selected — i.e. when the pick is
+// Colour-blending palette when NO single shape is selected, i.e. when the pick is
 // choosing the layer's working colour, not recolouring one line. It only stores
 // the preference; existing shapes are left as they are (the per-layer swatch is
 // still the explicit "recolour every line" control).
@@ -4768,7 +4768,7 @@ function renderLayerThumbs() {
       (l.id === activeLayerId ? " active" : "") +
       (l.visible ? "" : " off");
     tile.title =
-      layerDisplayName(l) + " — click to edit · double-click the eye to hide";
+      layerDisplayName(l) + ", click to edit · double-click the eye to hide";
 
     const c = document.createElement("canvas");
     c.width = THUMB_W;
@@ -4878,7 +4878,7 @@ function rebuildLayerPanel() {
       const lock = document.createElement("button");
       lock.type = "button";
       lock.className = "layer-lock" + (l.locked ? " on" : "");
-      // Monochrome padlock (open when unlocked) — no emoji colour noise.
+      // Monochrome padlock (open when unlocked), no emoji colour noise.
       lock.innerHTML = l.locked
         ? '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="5" y="10" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10V7a4 4 0 018 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
         : '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 018 0" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
@@ -5202,8 +5202,8 @@ function syncBgControls() {
 
 // --- Project save / load (JSON) ---
 
-// Captures the full construction — every board's circles (with their stroke
-// assignments) and strokes — plus the editor settings, into a plain object.
+// Captures the full construction, every board's circles (with their stroke
+// assignments) and strokes, plus the editor settings, into a plain object.
 function serializeProject() {
   commitFrame();
   return {

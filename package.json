@@ -1,0 +1,15 @@
+{
+  "name": "a.hof",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/band.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "gifenc": "^1.0.3",
+    "polygon-clipping": "^0.15.7",
+    "three": "^0.188.0"
+  }
+}
