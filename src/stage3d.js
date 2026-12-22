@@ -168,7 +168,7 @@ export class Stage {
     this.pyr = new Pyramid(256, 6);
     this.map = document.createElement('canvas'); this.map.width = this.map.height = 1024;
     this.mapTex = new CanvasTexture(this.map); this.mapTex.colorSpace = SRGBColorSpace;
-    this.light = new Glow(this.r); this.uGlow.value = this.light.texture;
+    this.light = new Glow(this.r); Object.assign(this, { uGlow: this.light.texture });
 
     const flat = new PlaneGeometry(1, 1);
     this.floor = new Mesh(flat, new ShaderMaterial({ uniforms: { map: { value: this.mapTex }, glow: this.uGlow, lit: this.uLit, stop: this.uStop }, transparent: true,

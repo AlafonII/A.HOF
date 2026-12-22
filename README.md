@@ -9,7 +9,7 @@ Designed by **AXLN**. Open `index.html`: no server, no install.
 - **write** a name. It is woven letter by letter, and `?w=alex` is a link to it.
 - **draw** a cord round the pegs. It pulls tight on exactly the pegs you went round.
 - **move** a cord onto another peg, push a peg, or double click to add or remove one.
-- **pluck** the cords. Every one is a string, and its length is its note.
+- **pluck** the cords. Every one is a string, and its length is its note. A finger on a phone gets a magnifier when the pegs are close.
 - **print, cord, light**: one drawing, three materials.
 - **on a wall** (phones): the camera opens and the drawing hangs on the wall in front of you, as a poster, in cord or lit. Tap to place it, drag, pinch, twist, take the picture. Nothing leaves the phone.
 - **+ board** makes a copy. Change it, press play, and one becomes the other.
@@ -26,6 +26,7 @@ Press `?` for the keys. Everything can also be drawn with the keyboard: arrows w
 | `src/print.js` | flat ink on canvas, with exact arcs |
 | `src/letters.js` | the alphabet: every letter is a set of pegs |
 | `src/stage3d.js` | the same bands as cord and as neon (three.js, loaded only when asked for) |
+| `src/glow.js` | what the tubes do to the board: coloured light, and the shadows of the pegs in it |
 | `src/lens.js` | the camera: glow, film, and a picture that sharpens while nothing moves |
 | `src/wall.js` | which way the phone looks, and where the drawing hangs |
 | `src/doc.js` | saving, links, SVG, morphs, files from the old version |
