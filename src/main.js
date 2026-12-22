@@ -763,7 +763,7 @@ function loupe(t, ink, paper) {
   ox.save(); ox.globalAlpha = a; ox.beginPath(); ox.arc(cx, cy, R, 0, 7); ox.fillStyle = paper; ox.fill(); ox.save(); ox.clip();
   for (const [cv, on] of [[sc, look.rise > 0 && stage], [pc, look.rise < 0.1]]) if (on) { const f = cv.width / view.w, m = R / 2; ox.drawImage(cv, (x - m) * f, (y - m) * f, 2 * m * f, 2 * m * f, cx - R, cy - R, 2 * R, 2 * R); }
   if (S.mat === 'light') { ox.fillStyle = ink; for (const g of B().pegs) { if (g.off) continue; const [gx, gy] = toScreen(g.x, g.y, hold.z); ox.globalAlpha = a * 0.6; ox.beginPath(); ox.arc(cx + (gx - x) * 2, cy + (gy - y) * 2, 3.4, 0, 7); ox.fill(); } ox.globalAlpha = a; }
-  ox.restore(); ox.lineWidth = 5; ox.strokeStyle = paper; ox.stroke(); ox.lineWidth = 2; ox.strokeStyle = ink; ox.stroke(); ox.restore();
+  ox.restore(); ox.beginPath(); ox.arc(cx, cy, R, 0, 7); ox.lineWidth = 5; ox.strokeStyle = paper; ox.stroke(); ox.lineWidth = 2; ox.strokeStyle = ink; ox.stroke(); ox.restore();
   if (a < 1) again = true;
 }
 
