@@ -167,12 +167,15 @@ export function paintDraft(ctx, b, sheet, a = 1) {
 }
 
 /* In print the pegs keep out of sight, and come up around the pointer. White on dark, dark on white. */
-export function paintNear(ctx, pegs, at, reach, all, hot, px, ink = '#fff') {
+export function paintNear(ctx, pegs, at, reach, all, hot, px, S) {
   ctx.save();
   pegs.forEach((g, i) => {
-    if (g.off) return; const h = hot && hot.has(i), n = at ? 1 - (Math.hypot(at.x - g.x, at.y - g.y) - g.r) / reach : 0, by = h || n > all, a = h ? 1 : Math.max(all * 0.62, n * 0.8); if (a <= 0.02) return;
-    ctx.globalCompositeOperation = by ? 'difference' : 'source-over'; ctx.strokeStyle = ctx.fillStyle = by ? '#fff' : ink;
-    ctx.globalAlpha = Math.min(1, a); ctx.lineWidth = (h ? 2 : 1.2) * px; if (g.r > 3) { ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, TAU); ctx.stroke(); } ctx.beginPath(); ctx.arc(g.x, g.y, (h ? 4.6 : 3.2) * px, 0, TAU); ctx.fill();
+    if (g.off) return; const h = hot && hot.has(i), near = at ? 1 - (Math.hypot(at.x - g.x, at.y - g.y) - g.r) / reach : 0, a = h ? 1 : Math.max(all * 0.62, near * 0.8); if (a <= 0.02) return;
+    // a pale edge first, so that a peg under black ink can be found too
+    for (const [color, wide, by] of h || near > all ? [[S.paper, 2.4, 0.7], [S.ink, 0, 1]] : [[S.ink, 0, 1]]) {
+      ctx.globalAlpha = Math.min(1, a) * by; ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = ((h ? 2 : 1.2) + wide) * px;
+      if (g.r > 3) { ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, TAU); ctx.stroke(); } ctx.beginPath(); ctx.arc(g.x, g.y, ((h ? 4.6 : 3.2) + wide / 2) * px, 0, TAU); ctx.fill();
+    }
   });
   ctx.restore();
 }

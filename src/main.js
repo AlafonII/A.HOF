@@ -805,7 +805,7 @@ export function paintBoard(ctx, s, v, scale, sheet, o = {}) {
   const k = v.k * scale, px = 1 / v.k; ctx.setTransform(k, 0, 0, k, v.ox * scale - v.cx * k, v.oy * scale - v.cy * k);
   paintArt(ctx, s.items, sheet, { leaf: true }); paintMaking(ctx, s.items, sheet, px);
   if (o.drawn) paintDraft(ctx, o.drawn, sheet);
-  const show = o.show ?? (o.make || 0); if (show > 0.01 || o.near || (o.hot && o.hot.size)) paintNear(ctx, s.pegs, o.near, 170 * Math.max(1, px), show, o.hot, px, SHEETS[sheet].ink);
+  const show = o.show ?? (o.make || 0); if (show > 0.01 || o.near || (o.hot && o.hot.size)) paintNear(ctx, s.pegs, o.near, 170 * Math.max(1, px), show, o.hot, px, SHEETS[sheet]);
 }
 
 /* ---- material ---- */
