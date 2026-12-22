@@ -518,7 +518,7 @@ export class Stage {
         const key = still ? [sigOf(it), sig, cutSig, up, o, it.part ?? 1, qn, v.cx, v.cy, glass, op && it.gap].join() : 0;
         if (!key || tube.key !== key) tube.write(Q, qn, k.w / 2, -o, shut, it.part ?? 1, SQUASH + (1 - SQUASH) * glass, bends);
         tube.key = key; const m = tube.mesh.material;
-        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1; m.uGain.value = 2.7 * Math.max(0.58, Math.min(1.1, 24 / Math.max(k.w, 1) * this.stop)); m.uFat.value = Math.max(0, Math.min(1, (k.w - 20) / 14)); m.uClear.value = col.r > 0.5 && col.b < 0.12 && col.g < 0.6 ? 1 : 0;
+        m.color.copy(col); m.sheenColor.copy(col).lerp(WHITE, 0.25); m.uPulse.value = Math.max(it.picked ? 0.9 : 0, Math.min(1, (it.amp || 0) / 14)); m.uOn.value = it.on ?? 1; m.uGain.value = 2.7 * Math.max(0.58, Math.min(0.72, 24 / Math.max(k.w, 1) * this.stop)); m.uFat.value = Math.max(0.8, Math.min(1, (k.w - 20) / 14)); m.uClear.value = col.r > 0.5 && col.b < 0.12 && col.g < 0.6 ? 1 : 0;
       }
     }
     for (; t < this.tubes.length; t++) this.tubes[t].mesh.visible = false;

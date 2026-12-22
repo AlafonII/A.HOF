@@ -188,7 +188,7 @@ input[type='range']::-moz-range-thumb { width: 16px; height: 16px; border: 0; bo
   .tools, .many .tools { bottom: auto; top: 42px; gap: 14px; } .hist, .many .hist, .editing .hist { bottom: auto; right: auto; left: var(--pad); top: 82px; gap: 14px; }
   .mats { display: grid; bottom: 6px; } .mats button { min-height: 0; font-size: clamp(30px, 10.5vh, 42px); line-height: 1; }
   .foot, :not(.many) > .foot, .many .foot { display: contents; } .foot > * { position: absolute; }
-  .duo { left: var(--pad); top: 122px; width: 142px; flex-direction: column; gap: 6px; } .say { padding: 0 11px 2px; } .say::placeholder { font-size: 14px; } .say, .big { flex: none; height: 40px; min-height: 0; } .big { text-align: center; }
+  .duo { left: var(--pad); top: 122px; width: 148px; flex-direction: column; gap: 6px; } .say { padding: 0 11px 2px; } .say::placeholder { font-size: 13px; letter-spacing: -.01em; } .say, .big { flex: none; height: 40px; min-height: 0; } .big { text-align: center; }
   .writing .foot .duo { top: 10px; } .writing .foot .big { visibility: visible; }
   .foot .boards, .many .foot .boards { padding: 3px; right: calc(var(--pad) - 3px); top: 52px; bottom: 96px; width: 106px; margin: 0; flex-wrap: wrap; align-content: start; justify-content: flex-start; }
   .keys { right: calc(var(--pad) - 8px); bottom: 50px; margin: 0; }

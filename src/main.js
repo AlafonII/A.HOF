@@ -1051,6 +1051,6 @@ const show = first && !asked && (called || !liked) && !query.has('plate'), want 
 const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matches ? 0 : ms);
 if (show) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); }
 else if (want && want !== 'print') later_(900, () => setMat(want));
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'write your name, or pull a cord')); }, 2600);
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'or pull a cord round some pegs')); }, 2600);
 $('details').open = small();
 window.ahof = { S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };
