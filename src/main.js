@@ -1,5 +1,5 @@
 import * as band from './band.js';
-import { SHEETS, PLATES, PITCH, plate, board, weave, cord } from './compose.js';
+import { SHEETS, PLATES, PITCH, plate, board, weave, cord, reach, shapeOf } from './compose.js';
 import { paintArt, paintNear, paintMaking, paintDraft, itemsOf, filled, blendOf, stand, standing } from './print.js';
 import { numbered, sized, poster, next as following, ORDER, SIZES } from './poster.js';
 import { encode, decode, toHash, fromHash, importClassic, regrid, morph } from './doc.js';
@@ -416,6 +416,7 @@ function release(e) {
   if (h.kind === 'pluck' && !h.far && e.type === 'pointerup') tapString(h.p, 14 / view.k);
   if (h.kind === 'draw') {
     const c = h.c; S.live = null;
+    if (!h.far && e.type === 'pointerup' && tapPeg(h.p, h.touch)) return;
     if (!h.far) { const hit = cordAt(h.p, 6 / view.k); pick(hit && hit.c); if (hit) ring(hit.c, 6, 0.4); touch(); return; }
     c.busy = true;
     // the loose end runs home, then the whole cord snaps tight
@@ -433,6 +434,19 @@ function release(e) {
     if (h.f) letGo(h.hit.c, commit); else ring(h.hit.c, 6, 0.4);
   }
   touch();
+}
+/* A tap on a peg starts a shape there, and the next taps grow it. It is finished once
+   anything else happens: another ink, another tool, a cord drawn by hand, undo. */
+function tapPeg(p, touched) {
+  const { cols } = S.doc, b = B(), P = b.pegs, g = pegAt(p), look = JSON.stringify(S.next);
+  if (g < 0 || !cols || S.next.neg || P.some((q, i) => q.off || Math.abs(q.x - (i % cols) * PITCH) > 1 || Math.abs(q.y - Math.floor(i / cols) * PITCH) > 1)) return false;
+  const on = S.grown && S.grown.b === b && S.grown.now === now && S.grown.look === look ? S.grown : null;
+  if (!on && cordAt(p, 6 / view.k)) return false; // that is a cord being picked
+  const set = reach(on ? on.set : [], g, cols), cords = shapeOf(set, cols, P, S.next);
+  b.cords = [...b.cords.filter((c) => !on || !on.cords.includes(c)), ...cords];
+  S.rings.push({ g: P[g], t: performance.now() }); if (touched) navigator.vibrate?.(8); sound.pluck(100, 0.3, pan(p.x), S.mat);
+  if (cords[0]) ring(cords[0], 7, 0.5);
+  S.sel = null; hint(''); commit(); S.grown = { b, set, cords, look, now, t: performance.now() }; setTimeout(() => { dirty = true; }, 5050); touch(); return true;
 }
 function cancel() {
   if (!hold) return;
@@ -708,7 +722,7 @@ function tick(t) {
   }
   if (S.wall) { if (S.wall.step(dt) && !S.wall.still) draw(t, dt); geo = false; return; }
   { const want = S.mat === 'print' && B().cords.some((c) => c.part < 1) ? 1 : 0, d = want - (look.make ??= 0); if (d) { look.make = Math.abs(d) < 0.02 || calm.matches ? want : look.make + d * (1 - Math.exp(-dt * (d > 0 ? 14 : 3))); dirty = true; } }
-  { const want = hold || S.key != null || (onSheet() && S.tool !== 'pluck') ? 1 : 0; if (look.ring !== want && look.rise < 1) { const d = want - (look.ring ?? 0); look.ring = Math.abs(d) < 0.02 || calm.matches ? want : (look.ring ?? 0) + d * (1 - Math.exp(-dt * 9)); dirty = true; } }
+  { const want = hold || S.key != null || (onSheet() && S.tool !== 'pluck') || (S.grown && S.grown.now === now && performance.now() - S.grown.t < 5000) ? 1 : 0; if (look.ring !== want && look.rise < 1) { const d = want - (look.ring ?? 0); look.ring = Math.abs(d) < 0.02 || calm.matches ? want : (look.ring ?? 0) + d * (1 - Math.exp(-dt * 9)); dirty = true; } }
   // the board leans with the mouse or the phone. When both are still, the picture develops.
   if (look.rise > 0 && !calm.matches && !hold) {
     const free = matchMedia('(hover: none)').matches && !S.tilt, live = t - lastMove < 3200;
@@ -968,7 +982,7 @@ function usePlate(i) {
   Object.assign(S.next, { ink: p.inks[0], w: p.w || 26, style: p.style || 'line', neg: false, echo: p.echo || 0 });
   colours(); commit(); ui(); hint('');
 }
-function clear() { unsay(); settle(); stop(); S.doc.drawn = undefined; if (!S.doc.cols || S.doc.cols > 14 || S.doc.rows > 14) { S.doc = { cols: 5, rows: 7, sheet: S.doc.sheet, boards: [board(5, 7, 40)] }; S.at = 0; fit = true; } S.p = null; S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('pull a cord round some pegs'); }
+function clear() { unsay(); settle(); stop(); S.doc.drawn = undefined; if (!S.doc.cols || S.doc.cols > 14 || S.doc.rows > 14) { S.doc = { cols: 5, rows: 7, sheet: S.doc.sheet, boards: [board(5, 7, 40)] }; S.at = 0; fit = true; } S.p = null; S.ghosts = itemsOf(B()).filter((i) => i.c.style !== 'solid' && i.segs.length).map((i) => ({ ...i, part: 1, ghost: true })); B().cords = []; S.sel = null; commit(); setTool('draw'); hint('tap pegs, or draw round them'); }
 function drop() { if (!S.sel) return; const c = S.sel; settle(); B().cords = B().cords.filter((q) => q !== c); if (!c.neg) B().cords = B().cords.filter((q) => !q.neg || cutsSomething(q, B())); if (c.style !== 'solid' && c.nodes.length) S.ghosts.push({ ...itemsOf({ cords: [c], pegs: B().pegs })[0], part: 1, ghost: true }); S.sel = null; commit(); }
 function shift(end) { if (!S.sel) return; const c = S.sel, L = B().cords.filter((q) => q !== c); if (end) L.push(c); else L.unshift(c); B().cords = L; commit(); }
 const TOLD = {};
@@ -1135,7 +1149,7 @@ const later_ = (ms, f) => setTimeout(() => { if (!S.touched) f(); }, calm.matche
 if (show && !(inked && calm.matches)) { if (!calm.matches) later_(2900, () => setMat('cord')); later_(6200, () => setMat('light')); if (inked && !calm.matches) later_(10400, () => setMat('print')); }
 else if (want && want !== 'print') later_(inked ? 2200 : 900, () => setMat(want));
 S.show = show && inked;
-if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'pull a cord round some pegs')); }, called ? 2600 : 1100);
+if (first && !embed) setTimeout(() => { if (!S.touched && !S.play) hint((S.first = called ? 'now write yours' : 'tap pegs, or draw round them')); }, called ? 2600 : 1100);
 $('details').open = small();
 if (small()) say.placeholder = 'a word';
 window.ahof = { next, remake, S, view, look, get stage() { return stage; }, setMat, usePlate, tick: draw, strum, encode: () => encode(S.doc) };

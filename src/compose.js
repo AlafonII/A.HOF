@@ -62,6 +62,27 @@ export function regionLoops(cells) {
 
 export const bandsOf = (cells, pegs) => regionLoops(cells).map((l) => trace(l, pegs)).filter((n) => n.length);
 
+/* A shape grown by tapping. The first peg starts it, every other one is reached from the
+   nearest peg it already has, and a peg tapped again is let go. It can never cross itself. */
+export function reach(set, q, cols) {
+  const has = new Set(set); if (has.delete(q)) return [...has];
+  const X = (p) => p % cols, Y = (p) => Math.floor(p / cols), far = (p) => { const a = Math.abs(X(p) - X(q)), b = Math.abs(Y(p) - Y(q)); return Math.max(a, b) + 0.3 * Math.min(a, b); };
+  const from = [...has].sort((a, b) => far(a) - far(b))[0]; has.add(q);
+  if (from == null) return [q];
+  for (let x = X(from), y = Y(from); x !== X(q) || y !== Y(q);) {
+    const a = Math.abs(X(q) - x), b = Math.abs(Y(q) - y); // straight along the long side, and at most a diagonal at the end
+    if (a > b || (a === b && a > 1)) x += Math.sign(X(q) - x); else if (b > a) y += Math.sign(Y(q) - y); else { x += Math.sign(X(q) - x); y += Math.sign(Y(q) - y); }
+    has.add(y * cols + x);
+  }
+  return [...has];
+}
+/* the cords round those pegs, biggest first. a filled one gets a cut for every hole */
+export function shapeOf(set, cols, pegs, look) {
+  const area = (l) => l.reduce((s, a, i) => { const b = l[(i + 1) % l.length]; return s + a.x * b.y - b.x * a.y; }, 0);
+  return regionLoops(set.map((p) => [p % cols, Math.floor(p / cols)])).map((l) => [area(l), trace(l, pegs)]).filter(([, n]) => n.length).sort((a, b) => b[0] - a[0])
+    .map(([size, n]) => cord(n, size < 0 && look.style === 'solid' ? { style: 'solid', ink: look.ink, neg: true } : { ...look }));
+}
+
 export const rng = (seed) => () => {
   seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
   let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);

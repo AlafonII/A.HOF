@@ -1,5 +1,6 @@
 /* node tests/band.test.js */
 import { trace, outline, radii, moveFree, node, solve, release, pack, unpack, TAU } from '../src/band.js';
+import { reach, shapeOf } from '../src/compose.js';
 let fails = 0, n = 0;
 const ok = (c, m) => { n++; if (!c) { fails++; console.log('  x ' + m); } };
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -49,5 +50,12 @@ for (let k = 0; k < 100; k++) {
   for (let i = 0; i < 20; i++) { g.x += (tx - g.x) / (20 - i); g.y += (ty - g.y) / (20 - i); solve(nodes, true, pegs); }
   check(nodes, pegs, 'shove ' + k);
   const after = pts(outline(nodes, true, pegs)); ok(pegs.every((q, i) => wind(after, q.x, q.y) === W[i]), 'shove changed the wrap ' + k);
+}
+// tapping pegs: the shape holds every peg it should and no other, however many taps
+for (let k = 0; k < 200; k++) {
+  const cols = 4 + Math.floor(rnd() * 3), pegs = grid(cols, 6); let set = [];
+  for (let i = 0; i < 4 + k % 30; i++) { const q = Math.floor(rnd() * cols * 6), had = set.includes(q); set = reach(set, q, cols); ok(set.includes(q) === !had, 'tap ' + k); }
+  const loops = shapeOf(set, cols, pegs, { style: 'solid' }).map((c) => pts(outline(c.nodes, true, pegs)));
+  ok(pegs.every((g, i) => (loops.reduce((n, l) => n + wind(l, g.x, g.y), 0) !== 0) === set.includes(i)), 'taps hold other pegs ' + k);
 }
 console.log(fails ? `${fails} FAILED of ${n}` : `all ${n} passed`); process.exit(fails ? 1 : 0);

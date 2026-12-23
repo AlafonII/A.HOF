@@ -8,7 +8,7 @@ Designed by **AXLN**. Open `index.html`: no server, no install.
 
 - **shuffle** to the next poster. Every one is a few cords round a grid of pegs, and *how it's made* shows it being pulled and inked. `?p=79` is a link to one.
 - **write** a name. It is woven letter by letter, and `?w=alex` is a link to it.
-- **draw** a cord round the pegs: one line, three, five, filled in, cut out, or in rings. Change the size of the pegs and the whole poster changes. It pulls tight on exactly the pegs you went round.
+- **draw** a cord round the pegs: one line, three, five, filled in, cut out, or in rings. Change the size of the pegs and the whole poster changes. It pulls tight on exactly the pegs you went round. Or just tap pegs: the shape grows to each one, and a peg tapped again is let go.
 - **move** a cord onto another peg, push a peg, or double click to add or remove one.
 - **pluck** the cords. Every one is a string, and its length is its note. A finger on a phone gets a magnifier when the pegs are close.
 - **print, cord, light**: one drawing, three materials. Two inks print over each other, except where they would turn to mud.
