@@ -9,7 +9,7 @@ export const EVEN = 46, MOST = 78, LEAST = 14, GAP = 3;
 /* The size of every dot. `own` holds the ones set by hand: they come first, and the dots
    around them make room. */
 export function sized(d) {
-  const { cols, rows } = d, b = board(cols, rows, EVEN), P = b.pegs, all = [...new Set(d.shapes.flatMap((s) => s.set))];
+  const { cols, rows } = d, b = board(cols, rows, EVEN), P = b.pegs, all = d.shapes.find((s) => s.set.length)?.set || []; // the first shape sets the sizes, so it stays as it is when more are added
   if (d.soft && all.length) sizes(all.map((p) => [p % cols, Math.floor(p / cols)]), P, cols, rows);
   const own = Object.entries(d.own || {}).map(([p, r]) => [+p, r]).filter(([p]) => P[p]).sort((a, z) => z[1] - a[1]);
   own.forEach(([p, r]) => { P[p].r = r; });
