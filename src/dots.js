@@ -53,8 +53,12 @@ export function toggle(set, q, cols, mirror) {
 }
 /* a finger going from one dot to the next: only ever adds */
 export function join(set, from, q, cols, mirror) { const add = from == null ? [q] : reach([from], q, cols); return [...new Set([...set, ...add, ...(mirror ? add.map((p) => twin(p, cols)) : [])])]; }
-/* another number of dots, with the drawing kept in the middle */
+/* another number of dots. One more and one less undo each other, and the drawing slides along before anything is cut off */
+const span = (d, at) => { const L = d.shapes.flatMap((s) => s.set.map(at)); return L.length ? [Math.min(...L), Math.max(...L)] : [0, 0]; };
+const across = (d) => (p) => p % d.cols, down = (d) => (p) => Math.floor(p / d.cols);
+export const fits = (d, cols, rows) => [[across(d), cols], [down(d), rows]].every(([at, n]) => { const [a, z] = span(d, at); return z - a < n; });
 export function regrid(d, cols, rows) {
-  const dx = Math.floor((cols - d.cols) / 2), dy = Math.floor((rows - d.rows) / 2), to = (p) => { const x = (p % d.cols) + dx, y = Math.floor(p / d.cols) + dy; return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x; };
+  const by = (was, n, at) => { const [a, z] = span(d, at), go = n > was ? (was % 2 ? 0 : 1) : n < was ? (was % 2 ? -1 : 0) : 0; return Math.max(-a, Math.min(n - 1 - z, go)); };
+  const dx = by(d.cols, cols, across(d)), dy = by(d.rows, rows, down(d)), to = (p) => { const x = (p % d.cols) + dx, y = Math.floor(p / d.cols) + dy; return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x; };
   return { ...d, cols, rows, shapes: d.shapes.map((s) => ({ ...s, set: s.set.map(to).filter((p) => p >= 0) })), own: Object.fromEntries(Object.entries(d.own).map(([p, r]) => [to(+p), r]).filter(([p]) => p >= 0)) };
 }

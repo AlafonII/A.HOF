@@ -1,7 +1,7 @@
 /* The simple mode: tap dots, a shape grows. Five tools under the thumb, everything else one tap away.
    It keeps its own drawing (dots.js) and hands main.js a normal one after every change. */
 import { SHEETS, PITCH } from './compose.js';
-import { build, blank, read, toggle, join, regrid, twin, sized, cordsOf, MOST, LEAST } from './dots.js';
+import { build, blank, read, toggle, join, regrid, fits, twin, sized, cordsOf, MOST, LEAST } from './dots.js';
 import { numbered } from './poster.js';
 import { encode } from './doc.js';
 import { picture, give } from './export.js';
@@ -41,7 +41,8 @@ export function simple(m) {
     });
     put();
   }
-  function done() { const final = build(d); const now = S.doc; S.doc = final; m.commit(); S.doc = now; memo.set(encode(final), copy(d)); store('ahof-easy', JSON.stringify([encode(final), d])); woke = performance.now(); ui(); }
+  function done() { const final = build(d); const now = S.doc; S.doc = final; m.commit(); S.doc = now; memo.set(encode(final), copy(d)); note(encode(final)); woke = performance.now(); ui(); }
+  const note = (t) => store('ahof-easy', JSON.stringify([t, d]));
   function set(next, fresh, quiet) { d = next; show(fresh); if (!quiet) done(); else ui(); }
   const withSet = (s) => ({ ...d, shapes: d.shapes.map((q, i) => (i === d.at ? { ...q, set: s } : q)) });
   const withLook = (o) => ({ ...d, shapes: d.shapes.map((q, i) => (i === d.at ? { ...q, look: { ...q.look, ...o } } : q)) });
@@ -51,11 +52,14 @@ export function simple(m) {
   const tick = (q) => { navigator.vibrate?.(8); sound.pluck(70 + (q % d.cols) * 22 + Math.floor(q / d.cols) * 34, 0.35, 0, 'print'); S.rings.push({ g: S.doc.boards[0].pegs[q], t: performance.now() }); };
   const top = (q) => { for (let i = d.shapes.length - 1; i >= 0; i--) if (d.shapes[i].set.includes(q)) return i; return -1; };
   function wake() { if (demo) { demo = null; d = blank(); show(); } if (!going()) { box.classList.add('going'); S.touched = true; ui(); } woke = performance.now(); m.hint(''); }
+  let heard = 0; // when a finger was last seen
+  function click(e) { if (performance.now() - heard < 900) return; const q = { pointerId: -1, clientX: e.clientX, clientY: e.clientY, type: 'pointerup' }; down(q); up(q); }
   function down(e) {
+    m.shut(); heard = performance.now();
     if (hold) { if (hold.was) { d = hold.was; show(); ui(); } hold = null; return; } // a second finger: never mind
     wake(); const p = m.at(e), q = near(p); if (q < 0) return; hold = { id: e.pointerId, q, last: q, was: copy(d), p, x: e.clientX, y: e.clientY };
     if (tab === 'size') { hold.r = S.doc.boards[0].pegs[q].r; hold.kind = 'size'; S.rings.push({ g: S.doc.boards[0].pegs[q], t: performance.now() }); return; }
-    if (tab !== 'draw') { const i = top(q); hold = null; if (i >= 0) { d = { ...d, at: i }; tick(q); ui(); } return; }
+    if (tab !== 'draw') { const i = top(q); hold = null; if (i >= 0) { pick(i); tick(q); ui(); } return; }
     hold.kind = 'draw'; hold.had = shape().set.includes(q); if (!hold.had) { const now = toggle(shape().set, q, d.cols, mirror); set(withSet(now), now.filter((k) => !shape().set.includes(k) || k === q), true); tick(q); }
   }
   function move(e) {
@@ -70,7 +74,7 @@ export function simple(m) {
   }
   function resize(q, r) { const own = { ...d.own }; for (const k of mirror ? [q, twin(q, d.cols)] : [q]) if (r == null) delete own[k]; else own[k] = r; d = { ...d, own }; }
   function up(e) {
-    if (!hold || e.pointerId !== hold.id) return; const h = hold; hold = null; if (e.type === 'pointercancel' && !h.far) { d = h.was; show(); ui(); return; }
+    if (!hold || e.pointerId !== hold.id) return; const h = hold; hold = null; heard = performance.now(); // a tap that the phone takes away half way still counts
     if (h.kind === 'size') { if (!h.far) { const r = d.own[h.q], base = sized({ ...d, own: {} }).pegs[h.q].r; resize(h.q, r == null ? (base > 55 ? 24 : 70) : r > 50 ? 24 : null); navigator.vibrate?.(8); } show(); done(); return; }
     if (!h.far && h.had) { set(withSet(toggle(shape().set, h.q, d.cols, mirror)), [], true); tick(h.q); }
     done();
@@ -79,7 +83,7 @@ export function simple(m) {
   /* ---- the dots, drawn on the sheet ---- */
   const light = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return (r * 299 + g * 587 + b * 114) / 1000; };
   function paint(ctx, now) {
-    const Z = SHEETS[d.sheet], P = S.doc.boards[0].pegs, dark = light(Z.paper) < 110, idle = art() && !demo && !hold && going() ? Math.min(1, Math.max(0, (now - woke - 4500) / 900)) : 0, a = 1 - 0.72 * idle, in_ = new Map();
+    const Z = SHEETS[d.sheet], P = S.doc.boards[0].pegs, dark = light(Z.paper) < 110, idle = art() && !demo && !hold && going() ? Math.min(1, Math.max(0, (now - woke - 4500) / 900)) : 0, a = 1 - 0.45 * idle, in_ = new Map();
     d.shapes.forEach((s) => s.set.forEach((p) => in_.set(p, s))); ctx.save();
     P.forEach((g, i) => {
       const s = in_.get(i), ink = s && s.look.style === 'solid' ? (light(Z.inks[s.look.ink % 7]) > 150 ? '#15181B' : '#FFFFFF') : Z.ink;
@@ -114,24 +118,28 @@ export function simple(m) {
     $$('#ez [data-tab]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tab === tab)); $$('#ez .tray').forEach((t) => { t.hidden = t.dataset.for !== tab; });
     $$('#ezinks button').forEach((b, i) => { b.firstChild.style.setProperty('--c', Z.inks[i]); b.setAttribute('aria-label', Z.names[i]); b.setAttribute('aria-pressed', look.ink === i); });
     $$('#ezpapers button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.sheet === d.sheet));
-    const st = look.style === 'solid' && look.echo ? 'fade' : look.style; $$('#ezstyles button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.style === st));
-    $$('#ezsoft button').forEach((b) => b.setAttribute('aria-pressed', !!+b.dataset.soft === !!d.soft)); $('#ezmirror').setAttribute('aria-pressed', mirror);
-    $('#ezgrid').textContent = d.cols + ' × ' + d.rows; $('#ezless').disabled = Math.max(d.cols, d.rows) <= 3; $('#ezmore').disabled = Math.min(d.cols, d.rows) >= 8;
-    const chips = $('#ezshapes'); chips.textContent = ''; d.shapes.forEach((s, i) => { const b = document.createElement('button'), c = document.createElement('i'); c.style.setProperty('--c', Z.inks[s.look.ink % 7]); b.append(c); b.setAttribute('aria-label', 'shape ' + (i + 1)); b.setAttribute('aria-pressed', i === d.at); b.onclick = () => { d = { ...d, at: i }; ui(); m.touch(); }; chips.append(b); });
+    const st = look.style === 'solid' && look.echo ? 'fade' : look.style === 'five' ? 'inline' : look.style; $$('#ezstyles button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.style === st));
+    $$('#ezsoft button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.soft ? !!d.soft : !d.soft && !Object.keys(d.own).length)); $('#ezmirror').setAttribute('aria-pressed', mirror);
+    $('#ezgrid').textContent = d.cols + ' × ' + d.rows; $('#ezless').disabled = Math.max(d.cols, d.rows) <= 3 || !fits(d, less(d.cols), less(d.rows)); $('#ezmore').disabled = Math.min(d.cols, d.rows) >= most();
+    const chips = $('#ezshapes'); chips.textContent = ''; d.shapes.forEach((s, i) => { const b = document.createElement('button'), c = document.createElement('i'); c.style.setProperty('--c', Z.inks[s.look.ink % 7]); b.append(c); b.setAttribute('aria-label', 'shape ' + (i + 1)); b.setAttribute('aria-pressed', i === d.at); b.onclick = () => { pick(i); ui(); m.touch(); }; chips.append(b); }); chips.hidden = d.shapes.length < 2; const on = chips.children[d.at]; if (on) chips.scrollLeft = on.offsetLeft - chips.offsetLeft - chips.clientWidth / 2 + 19;
     $('#ezadd').disabled = d.shapes.length > 5 || !shape().set.length;
     const [u, r] = m.can(); $('#ezundo').disabled = !u; $('#ezredo').disabled = !r; $('#ezsave').disabled = !art() || !!demo; $('#ezempty').disabled = !art();
   }
+  /* another shape: an empty one is not worth keeping */
+  function pick(i) { if (i === d.at) return; const to = d.shapes[i], left = d.shapes.filter((s) => s === to || s.set.length); d = { ...d, shapes: left, at: left.indexOf(to) }; mirror = false; }
+  const most = () => (innerWidth < 360 ? 6 : 8), less = (n) => Math.max(3, n - 1);
   const change = (f) => { wake(); f(); ui(); };
   function idea() {
     wake(); dealt = (dealt + 1) % IDEAS.length; const next = read(numbered(IDEAS[dealt])); if (!next) return; tab = 'draw'; mirror = false; shown = null; const grid = [d.cols, d.rows].join();
     d = next; show(d.shapes.flatMap((s) => s.set)); m.refit(grid === [d.cols, d.rows].join()); m.colours(); done();
   }
   function restart() { wake(); const { sheet } = d, look = { style: 'solid', ink: shape().look.ink, w: 26 }; tab = 'draw'; const grid = d.cols === 5 && d.rows === 5; set(blank({ sheet, soft: d.soft, shapes: [{ set: [], look }] })); m.refit(grid); }
-  function grid(n) { change(() => { const c = Math.max(3, Math.min(8, d.cols + n)), r = Math.max(3, Math.min(8, d.rows + n)); shown = null; set(regrid(d, c, r)); m.refit(); }); }
+  function grid(n) { change(() => { const c = n < 0 ? less(d.cols) : Math.min(8, d.cols + 1), r = n < 0 ? less(d.rows) : Math.min(8, d.rows + 1); shown = null; set(regrid(d, c, r)); m.refit(); }); }
+  const lum = (h) => [1, 3, 5].reduce((s, i, k) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return s + [0.2126, 0.7152, 0.0722][k] * (v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0.05), apart = (p, q) => Math.max(lum(p), lum(q)) / Math.min(lum(p), lum(q));
   function paper(to) {
     // every ink stays as close as it can to what it was, and never the colour of the paper
     const A = SHEETS[d.sheet], Z = SHEETS[to], rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), far = (p, q) => Math.hypot(...rgb(p).map((v, i) => v - rgb(q)[i])), taken = new Set();
-    const ink = (k) => { const best = Z.inks.map((q, i) => [far(q, A.inks[k % 7]) + (far(q, Z.paper) < 90 ? 900 : 0) + (taken.has(i) ? 400 : 0), i]).sort((a, b) => a[0] - b[0])[0][1]; taken.add(best); return best; };
+    const ink = (k) => { const best = Z.inks.map((q, i) => [far(q, A.inks[k % 7]) + (apart(q, Z.paper) < 1.45 ? 900 : 0) + (taken.has(i) ? 400 : 0), i]).sort((a, b) => a[0] - b[0])[0][1]; taken.add(best); return best; };
     const map = {}; d.shapes.forEach((s) => { map[s.look.ink] ??= ink(s.look.ink); }); set({ ...d, sheet: to, shapes: d.shapes.map((s) => ({ ...s, look: { ...s.look, ink: map[s.look.ink], cross: undefined, into: undefined } })) }); m.colours();
   }
 
@@ -140,7 +148,8 @@ export function simple(m) {
   async function preview() { const n = (preview.n = (preview.n || 0) + 1), b = await picture(build(d), m.paintBoard, bare); if (n !== preview.n) return; pic = b; const r = new FileReader(); r.onload = () => { if (n === preview.n) $('#ezpic').src = r.result; }; r.readAsDataURL(b); $('#ezpic').classList.toggle('bare', bare); }
   function sheet(on) { $('#ezbox').hidden = !on; box.classList.toggle('saving', on); if (on) { S.rush = false; m.settle(); preview(); $('#ezkeep').focus({ focusVisible: false }); } else $('#ezsave').focus({ focusVisible: false }); }
   const say = (t) => { const p = $('#eztell'); p.textContent = t; };
-  const tell = () => say(INAPP || FRAMED ? 'press and hold the picture to save it' : matchMedia('(pointer: coarse)').matches ? 'or press and hold the picture' : '');
+  const held = () => (INAPP || FRAMED) && (FRAMED || !navigator.canShare);
+  const tell = () => { $('#ezbox').classList.toggle('hold', held()); $('#ezkeep').hidden = held(); say(held() ? 'press and hold the picture to save it' : matchMedia('(pointer: coarse)').matches ? 'or press and hold the picture' : ''); };
   async function keep() {
     if (!pic) return; const f = new File([pic], 'my-logo.png', { type: 'image/png' }), can = !FRAMED && navigator.canShare?.({ files: [f] });
     if ((INAPP || FRAMED) && !can) return say('press and hold the picture above to save it'); const said = await give(pic, 'png', 'my-logo'); if (said) say(said === 'again' ? 'tap once more' : said);
@@ -149,14 +158,15 @@ export function simple(m) {
   const fold = () => { if (store('ahof-film') && !box.classList.contains('seen')) { box.classList.add('seen'); if (S.easy) m.refit(true); } };
 
   /* ---- in and out ---- */
+  const agree = () => { const t = encode(build(d)); memo.set(t, copy(d)); m.same(t); note(t); };
   function enter(doc, memory) {
-    const own = doc && ((memory && memory[0] === encode(doc) && memory[1]) || memo.get(encode(doc)) || read(doc)); S.easy = api; app.classList.add('easy'); store('ahof-mode', 'easy'); tab = 'draw'; shown = null; m.flat();
-    if (own) { d = copy(own); if (d.shapes.some((s) => s.set.length)) box.classList.add('going'); show(); } else { d = blank(); show(); }
+    const own = doc && ((memory && memory[0] === encode(doc) && memory[1]) || memo.get(encode(doc)) || read(doc)); S.easy = api; app.classList.add('easy'); store('ahof-mode', 'easy'); tab = 'draw'; shown = null; m.flat(); m.hint('');
+    if (own) { d = copy(own); if (d.shapes.some((s) => s.set.length)) box.classList.add('going'); show(); agree(); } else { d = blank(); show(); }
     m.refit(); m.colours(); ui(); if (!art()) play(); return !!own;
   }
   function leave() { S.touched = true; if (demo) { demo = null; d = blank(); show(); } m.settle(); S.easy = null; app.classList.remove('easy'); store('ahof-mode', 'full'); m.back(); }
   /* after undo */
-  function sync() { const own = memo.get(encode(S.doc)) || read(S.doc); if (!own) return leave(); const grid = [d.cols, d.rows, d.sheet].join(); if (!hold) { d = copy(own); d.at = Math.min(d.at, d.shapes.length - 1); if (grid !== [d.cols, d.rows, d.sheet].join()) { shown = null; m.colours(); m.refit(); } show(); } woke = performance.now(); ui(); }
+  function sync() { const own = memo.get(encode(S.doc)) || read(S.doc); if (!own) return leave(); const grid = [d.cols, d.rows, d.sheet].join(); if (!hold) { d = copy(own); d.at = Math.min(d.at, d.shapes.length - 1); if (grid !== [d.cols, d.rows, d.sheet].join()) { shown = null; m.colours(); m.refit(); } show(); agree(); } woke = performance.now(); ui(); }
 
   function make() {
     $('#ezinks').innerHTML = SHEETS.white.inks.map(() => '<button><i></i></button>').join(''); $$('#ezinks button').forEach((b, i) => { b.onclick = () => change(() => set(withLook({ ink: i }))); });
@@ -173,8 +183,8 @@ export function simple(m) {
     $('#ezwall').onclick = () => { sheet(false); m.wall(); }; $('#ezvideo').onclick = () => { sheet(false); m.save('video'); }; $('#ezother').onclick = () => { sheet(false); m.formats(); };
     $('#ezbox').onclick = (e) => { if (e.target.id === 'ezbox') sheet(false); }; for (const b of $$('.how')) b.onclick = () => film(true); $('#filmshut').onclick = () => film(false); $('#film').onclick = (e) => { if (e.target.id === 'film') film(false); }; const v = $('#film video'), bar = $('#filmbar'); v.onended = () => film(false); v.onclick = () => (v.paused ? v.play() : v.pause()); v.ontimeupdate = () => bar.style.setProperty('--at', v.currentTime / (v.duration || 1)); v.onplay = v.onpause = () => $('#film').classList.toggle('paused', v.paused);
     bar.onpointerdown = bar.onpointermove = (e) => { if (e.type === 'pointermove' && !e.buttons) return; const r = bar.getBoundingClientRect(); if (v.duration) v.currentTime = Math.max(0, Math.min(0.99, (e.clientX - r.left) / r.width)) * v.duration; };
-    if (INAPP) $('#ezkeep').textContent = 'save'; fold();
+    fold();
   }
-  const api = { down, move, up, paint, over, sync, ui, enter, leave, make, wake, busy: () => !!demo, escape() { if (!$('#film').hidden) film(false); else if (!$('#ezbox').hidden) sheet(false); }, get d() { return d; }, get tab() { return tab; }, memory: () => { try { return JSON.parse(store('ahof-easy')); } catch { return null; } }, mode: () => store('ahof-mode') };
+  const api = { click, down, move, up, paint, over, sync, ui, enter, leave, make, wake, busy: () => !!demo, escape() { if (!$('#film').hidden) film(false); else if (!$('#ezbox').hidden) sheet(false); }, get d() { return d; }, get tab() { return tab; }, memory: () => { try { return JSON.parse(store('ahof-easy')); } catch { return null; } }, mode: () => store('ahof-mode') };
   return api;
 }

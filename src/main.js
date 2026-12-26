@@ -283,7 +283,7 @@ const paperHit = (p) => { const [x0, y0, x1, y1] = bounds(), m = 92; return p.x 
 
 pc.addEventListener('pointerdown', (e) => {
   if (e.button > 0 && e.button !== 2) return;
-  if (e.pointerType === 'touch' && (e.width > 48 || e.height > 48)) return; // a palm, not a finger
+  if (!S.easy && e.pointerType === 'touch' && Math.min(e.width, e.height) > 140) return; // a palm. A finger on an iphone can already count as 80 wide
   // a stroke under way is left alone, unless it has barely begun: then this is a pinch
   if (hold && hold.far && hold.kind !== 'orbit' && !(hold.run < 24 && !S.hot.size && performance.now() - hold.t < 350)) return;
   if (S.easy) { try { pc.setPointerCapture(e.pointerId); } catch { /* synthetic */ } return S.easy.down(e); }
@@ -464,6 +464,7 @@ function cancel() {
 pc.addEventListener('pointerup', release);
 // the phone took the touch away: what was already round a peg counts
 pc.addEventListener('pointercancel', (e) => { if (S.easy) return S.easy.up(e); if (hold && e.pointerId === hold.id && hold.far && (hold.kind !== 'draw' || S.hot.size)) return release(e); lift(e); if (hold && e.pointerId === hold.id) cancel(); });
+pc.addEventListener('click', (e) => S.easy?.click(e)); // where a page gets no pointers, a tap still counts
 pc.addEventListener('pointerleave', () => { if (!hold) prev = null; });
 pc.addEventListener('pointerleave', () => { S.pen = null; dirty = true; });
 pc.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1051,7 +1052,7 @@ function build() {
   for (const n of [110, 15, 162, 79, 175, 117, 63, 185]) { const b = document.createElement('button'), c = document.createElement('canvas'), d = numbered(n); b.setAttribute('aria-label', 'poster'); c.width = 150; c.height = 210; sheetThumb(c, d); b.append(c); b.onclick = () => { S.p = n; enter(numbered(n)); colours(); commit(); ui(); hint(''); }; P.append(b); }
 
   // a mouse click leaves no focus behind, so space keeps meaning play
-  document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help')) closePops(); } });
+  document.addEventListener('click', (e) => { const b = e.target.closest?.('button'); if (b) { hands(); if (e.detail > 0) { b.blur(); if (document.activeElement?.closest?.('.foot')) document.activeElement.blur(); } if (!b.closest('.pop') && !b.matches('#save,#help,#ezother')) closePops(); } });
   addEventListener('keydown', (e) => {
     if (S.easy || !$('#film').hidden) { const z = e.key.toLowerCase() === 'z'; if (e.key === 'Escape') S.simple.escape(); else if (z) { e.preventDefault(); S.simple.wake(); if (e.shiftKey) step(future, past); else step(past, future); } return; }
     hands();
@@ -1114,7 +1115,7 @@ async function doSave(kind) {
   // work from a copy: you can keep drawing while it saves
   const job = (S.saving = { stop: false }), copy = { doc: decode(encode(S.doc)), at: S.at, mat: S.mat, shape: S.shape };
   $('#save').textContent = 'stop';
-  try { const said = await save(kind, { small: matchMedia('(pointer: coarse)').matches, S: copy, look: { ...look }, job, hint, paintBoard, extent, leaf: leaf(), pace, need3d }); if (said?.again) { S.again = said.again; hint('tap share', 6000); } else hint(said || '', 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
+  try { const said = await save(kind, { small: matchMedia('(pointer: coarse)').matches, S: copy, look: { ...look }, job, hint: S.easy && kind !== 'png' ? (t) => hint(/%$/.test(t) ? `making the ${kind}, ${t}` : t) : hint, paintBoard, extent, leaf: leaf(), pace, need3d }); if (said?.again) { S.again = said.again; hint('tap share', 6000); } else hint(said || '', 2600); } catch (e) { console.error(e); hint('that didn\u2019t save. try again', 3000); }
   S.saving = null; $('#save').textContent = S.again ? 'share' : 'save'; if (document.activeElement === document.body) $('#save').focus({ focusVisible: false });
   touch();
 }
@@ -1132,9 +1133,10 @@ function openLink() {
 /* ---- the simple mode, and the way in and out of it ---- */
 S.simple = simple({
   S, app, view, calm, at, toScreen, touch, commit, settle, hint, colours, paintBoard, leaf, undo: () => step(past, future), redo: () => step(future, past), can: () => [past.length, future.length],
+  shut: () => closePops(), same(t) { now = t; }, // the same drawing, written down again: not a step
   refit(soft) { S.soft = !!soft; fit = true; dirty = true; }, save: doSave, wall: hangUp, formats: () => pop('#save', '#savebox'), link: (doc) => location.href.split(/[?#]/)[0] + '#' + toHash(doc, 'print'),
   flat() { unsay(); settle(); stop(); closePops(); S.key = null; look.zoom = 1; look.dx = look.dy = 0; S.show = false; if (S.mat !== 'print') { S.mat = 'print'; aimAt('rise', 0, 600, true); aimAt('lit', 0, 300); } if (app.classList.contains('editing')) $('#edit').click(); S.at = 0; ui(); },
-  back() { S.p = null; S.last ??= ORDER[0]; fit = true; freshInk(); colours(); ui(); touch(); hint('every tool is here. simple brings you back', 4200); },
+  back() { S.p = null; S.last ??= ORDER[0]; fit = true; freshInk(); colours(); ui(); touch(); hint('tap "simple" to go back', 3200); },
 });
 /* on a phone it opens simple, unless you left it with all the tools out, or followed a link to a poster */
 const roomy = !small(), simply = !embed && !query.has('p') && !query.has('w') && !query.has('plate') && !query.has('mat') && (query.has('simple') || (!roomy && S.simple.mode() !== 'full'));

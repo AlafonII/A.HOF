@@ -89,6 +89,7 @@ export function paintCord(ctx, c, segs, color, closed = true, part = 1, turns = 
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   if (filled(c) && closed) return roll(ctx, segs, leaf ? poured(part) : part, () => { ctx.beginPath(); tracePath(ctx, segs, true); ctx.fillStyle = color; ctx.fill('evenodd'); });
   ctx.strokeStyle = color;
+  if (turns && closed && part >= 1) { ctx.lineWidth = thin(c.w); ctx.beginPath(); for (const t of turns) tracePath(ctx, t, true); return ctx.stroke(); } // one stroke, so lines that meet don't turn dark
   if (turns && closed) { ctx.lineWidth = thin(c.w); turns.forEach((t, i) => { if (part < 1 && i > pulled(part) * 0.01 + poured(part) * TURNS) return; ctx.beginPath(); tracePath(ctx, t, true); ctx.stroke(); }); return; }
   if (part < 1) {
     let L = 0; for (const s of segs) L += s.t === 'A' ? Math.abs(s.da) * s.r : s.L;
