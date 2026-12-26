@@ -163,7 +163,7 @@ export function paintArt(ctx, items, sheet, opt = {}) {
       paintCord(ctx, c, segs, step(color, S, k, c), it.closed !== false, it.part, it.turns, opt.leaf);
       ctx.restore();
     }
-    through(ctx, holes); ctx.globalAlpha = S.blend === 'source-over' && c.into == null && c.cross == null ? 0.94 : 1;
+    through(ctx, holes); ctx.globalAlpha = !opt.firm && S.blend === 'source-over' && c.into == null && c.cross == null ? 0.94 : 1;
     paintCord(ctx, c, segs, color, it.closed !== false, it.part, it.turns, opt.leaf);
     ctx.globalAlpha = 1; for (const o of under(items, it)) {
       ctx.save(); ctx.beginPath(); tracePath(ctx, o.segs, true); ctx.clip('evenodd'); through(ctx, m.size ? holesIn(items, o, m) : []);

@@ -1,6 +1,9 @@
 /* node tests/band.test.js */
 import { trace, outline, radii, moveFree, node, solve, release, pack, unpack, TAU } from '../src/band.js';
 import { reach, shapeOf } from '../src/compose.js';
+import { build, blank, read, toggle, join, regrid, twin } from '../src/dots.js';
+import { encode, decode } from '../src/doc.js';
+import { numbered, ORDER } from '../src/poster.js';
 let fails = 0, n = 0;
 const ok = (c, m) => { n++; if (!c) { fails++; console.log('  x ' + m); } };
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -58,4 +61,16 @@ for (let k = 0; k < 200; k++) {
   const loops = shapeOf(set, cols, pegs, { style: 'solid' }).map((c) => pts(outline(c.nodes, true, pegs)));
   ok(pegs.every((g, i) => (loops.reduce((n, l) => n + wind(l, g.x, g.y), 0) !== 0) === set.includes(i)), 'taps hold other pegs ' + k);
 }
+// the simple mode: dots to a drawing and back, with any sizes, mirrored or not
+for (let k = 0; k < 200; k++) {
+  const n = 3 + Math.floor(rnd() * 5), mirror = k % 3 === 0; let d = blank({ cols: n, rows: n, soft: k % 2 === 0 }), last = null, set = [];
+  for (let i = 0; i < 3 + k % 14; i++) { const q = Math.floor(rnd() * n * n); if (rnd() < 0.6) set = toggle(set, q, n, mirror); else set = join(set, last, q, n, mirror); last = q; }
+  if (mirror) ok(set.every((p) => set.includes(twin(p, n))), 'mirror ' + k); if (!set.length) continue;
+  d.shapes[0].set = set; for (let i = 0; i < k % 4; i++) d.own[Math.floor(rnd() * n * n)] = 14 + rnd() * 64;
+  const doc = build(d), P = doc.boards[0].pegs; ok(P.every((a, i) => P.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) > a.r + b.r)), 'dots touch ' + k);
+  for (const c of doc.boards[0].cords) check(c.nodes, P, 'dots ' + k);
+  const back = read(decode(encode(doc))); ok(back && back.shapes[0].set.length <= set.length, 'read back ' + k); if (back) ok([...back.shapes.flatMap((s) => s.set)].sort().join() === [...set].sort().join(), 'the same dots ' + k);
+  const g = regrid(d, n + 2, n + 2); ok(g.shapes[0].set.length === set.length, 'more dots ' + k);
+}
+ok(ORDER.filter((n) => read(numbered(n))).length > 30, 'posters open as dots');
 console.log(fails ? `${fails} FAILED of ${n}` : `all ${n} passed`); process.exit(fails ? 1 : 0);

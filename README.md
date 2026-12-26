@@ -4,6 +4,8 @@ Pull a cord round some pegs and print it. Then see the same drawing as real cord
 
 ![a.hof](changes/a.hof.webp)
 
+On a phone it opens **simple**: tap the dots and a logo grows, with size, colour, style, mirror, ideas and save under the thumb. *all tools* opens everything below. `?simple` opens it that way on a computer. The short film at the top is made by `scripts/film.cjs`.
+
 Designed by **AXLN**. Open `index.html`: no server, no install.
 
 - **shuffle** to the next poster. Every one is a few cords round a grid of pegs, and *how it's made* shows it being pulled and inked. `?p=79` is a link to one.
@@ -28,6 +30,7 @@ Press `?` for the keys. Everything can also be drawn with the keyboard: arrows w
 | `src/band.js` | the taut band: which pegs, which side, how far round |
 | `src/compose.js` | papers, inks, the older drawings |
 | `src/poster.js` | the posters: how a cord is chosen, and the ones picked by eye (`npm run chosen`) |
+| `src/dots.js`, `src/easy.js` | the simple mode: a drawing kept as dots, and its fingers and buttons |
 | `src/print.js` | flat ink on canvas, with exact arcs |
 | `src/letters.js` | the alphabet: every letter is a set of pegs |
 | `src/stage3d.js` | the same bands as cord and as neon (three.js, loaded only when asked for) |
@@ -40,7 +43,7 @@ Press `?` for the keys. Everything can also be drawn with the keyboard: arrows w
 ```
 npm install
 npm run build   # writes app.js and stage3d.js
-npm test        # 4,600 checks on the wrapping
+npm test        # 10,000 checks on the wrapping and the dots
 npm run ship -- ../PORTFOLIO_ASCII/public/ahof   # puts it on the site
 ```
 

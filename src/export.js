@@ -1,15 +1,15 @@
 /* Pictures, vectors, loops. Everything is drawn again at full size. */
 import { SHEETS } from './compose.js';
-import { itemsOf, standing } from './print.js';
+import { itemsOf, standing, boxOf } from './print.js';
 import { encode, morph, toSVG, toPDF } from './doc.js';
 
 /* on a phone the picture goes to the share sheet, where it can reach photos or a friend */
-export async function give(blob, ext) {
-  const f = new File([blob], 'a.hof.' + ext, { type: blob.type });
+export async function give(blob, ext, name = 'a.hof') {
+  const f = new File([blob], name + '.' + ext, { type: blob.type });
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return ''; } catch (e) { if (e.name === 'AbortError') return ''; if (e.name === 'NotAllowedError' && !navigator.userActivation?.isActive) return 'again'; } } // too long since the tap
-  down(blob, ext); return 'saved';
+  down(blob, ext, name); return 'saved';
 }
-const down = (blob, ext) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `a.hof-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
+const down = (blob, ext, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${name}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); };
 
 function box(e, m = 48) { const [x0, y0, x1, y1] = e; return [x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m]; }
 function shaped([x, y, w, h], ratio) {
@@ -36,6 +36,15 @@ function shot(cv, s, area, o) {
   Object.assign(stage.view, o.cam); stage.lit = S.mat === 'light' ? 1 : 0;
   stage.aim(); stage.set({ items: standing(s.items), pegs: s.pegs, sheet }); stage.render();
   c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(stage.r.domElement, 0, 0);
+}
+/* one flat picture: on its paper, or `bare`, the shapes alone with nothing behind them */
+export async function picture(doc, paintBoard, bare) {
+  const b = doc.boards[0], items = itemsOf(b); let [x0, y0, x1, y1] = [1e9, 1e9, -1e9, -1e9];
+  for (const { c, segs } of items) { if (!segs.length) continue; const [x, y, w, h] = boxOf(segs), m = (c.style === 'solid' ? 0 : c.w / 2) + 2, e = c.echo || 0; x0 = Math.min(x0, x - m - e * 15); y0 = Math.min(y0, y - m); x1 = Math.max(x1, x + w + m); y1 = Math.max(y1, y + h + m + e * 17); }
+  const side = Math.max(x1 - x0, y1 - y0) * (bare ? 1.04 : 1.5), area = [(x0 + x1 - side) / 2, (y0 + y1 - side) / 2, side, side]; // always square, always in the middle
+  const cv = canvasFor(area, 2000), c = cv.getContext('2d'), v = { k: cv.width / area[2], cx: area[0] + area[2] / 2, cy: area[1] + area[3] / 2, ox: cv.width / 2, oy: cv.height / 2 };
+  if (!bare) { c.fillStyle = SHEETS[doc.sheet].paper; c.fillRect(0, 0, cv.width, cv.height); }
+  paintBoard(c, { items, pegs: b.pegs }, v, 1, doc.sheet, { firm: true }); return new Promise((ok) => cv.toBlob(ok, 'image/png'));
 }
 /* the same frame, exposed again and again until the shadows go soft. Slow phones stop sooner. */
 async function expose(cv, o, most = 96) {

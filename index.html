@@ -30,6 +30,8 @@
       <button id="redo" disabled>redo</button>
     </div>
     <div class="acts">
+      <button class="how">how it works</button>
+      <button id="simple">simple</button>
       <button id="sound" aria-pressed="false">sound</button>
       <button id="hang">on your wall</button>
       <button id="save" aria-expanded="false" aria-controls="savebox">save</button>
@@ -136,6 +138,39 @@
   </div></aside>
 
   <button id="edit" aria-expanded="false" aria-controls="side">edit</button>
+
+  <section id="ez" aria-label="make your own logo">
+    <div class="ez-top"><button class="how"><svg viewBox="0 0 10 12" aria-hidden="true"><path d="M0 0l10 6-10 6z"/></svg>how it works</button><button id="ezsave">save</button></div>
+    <button id="ezcard" class="how"><img src="film/how.webp" alt="" width="56" height="56"><span><b>how it works</b>watch it, 45 seconds</span></button>
+    <div id="ezlow">
+      <div class="hello"><h2>Tap the dots.<br>Make your own logo.</h2><p>or start from one of mine</p><button id="ezidea2" class="ez-pill">ideas</button></div>
+      <div class="ez-bar"><button id="ezundo" aria-label="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3"/></svg></button><button id="ezredo" aria-label="redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l5 5-5 5M20 11H10a5 5 0 0 0 0 10h3"/></svg></button><button id="ezempty">start over</button><button id="ezidea" class="ez-pill">ideas</button></div>
+      <div class="ez-trays">
+        <div class="tray pills" data-for="draw"><p>tap a dot, or drag across a few</p><div class="ez-row"><div id="ezshapes" role="group" aria-label="shapes"></div><button id="ezadd">+ shape</button><button id="ezmirror" aria-pressed="false">mirror</button></div></div>
+        <div class="tray pills" data-for="size" hidden><p>pull a dot to make it bigger or smaller</p><div class="ez-row" id="ezsoft" role="group" aria-label="all the dots"><button data-soft="0">all even</button><button data-soft="1">bubbly</button></div></div>
+        <div class="tray" data-for="colour" hidden><div id="ezinks" role="group" aria-label="colour of the shape"></div><div id="ezpapers" role="group" aria-label="paper"></div></div>
+        <div class="tray" data-for="style" hidden><div id="ezstyles" role="group" aria-label="style"><button data-style="solid"><svg viewBox="0 0 30 20" aria-hidden="true"><rect x="2" y="3" width="26" height="14" rx="7" class="f"/></svg>solid</button><button data-style="fade"><svg viewBox="0 0 30 20" aria-hidden="true"><rect x="1" y="6" width="22" height="12" rx="6" class="f" opacity=".25"/><rect x="4" y="4" width="22" height="12" rx="6" class="f" opacity=".5"/><rect x="7" y="2" width="22" height="12" rx="6" class="f"/></svg>fade</button><button data-style="line"><svg viewBox="0 0 30 20" aria-hidden="true"><rect x="4" y="4" width="22" height="12" rx="6" stroke-width="4"/></svg>line</button><button data-style="inline"><svg viewBox="0 0 30 20" aria-hidden="true"><rect x="1.5" y="1.5" width="27" height="17" rx="8.5" stroke-width="1.8"/><rect x="5" y="5" width="20" height="10" rx="5" stroke-width="1.8"/><rect x="8.5" y="8.5" width="13" height="3" rx="1.5" stroke-width="1.8"/></svg>3 lines</button><button data-style="swell"><svg viewBox="0 0 30 20" aria-hidden="true"><rect x="1" y="1" width="28" height="18" rx="9" stroke-width="1"/><rect x="4" y="3.5" width="22" height="13" rx="6.5" stroke-width="1"/><rect x="7" y="6" width="16" height="8" rx="4" stroke-width="1"/><rect x="10" y="8.5" width="10" height="3" rx="1.5" stroke-width="1"/></svg>rings</button></div><div class="ez-row"><span>dots</span><button id="ezless" aria-label="fewer dots"><i class="less"></i></button><output id="ezgrid"></output><button id="ezmore" aria-label="more dots"><i class="more"></i></button></div></div>
+      </div>
+      <nav class="ez-tabs" aria-label="tools">
+        <button data-tab="draw"><svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="5" cy="19" r="3.4" class="f"/><circle cx="14" cy="6" r="3.4" class="f"/><circle cx="23" cy="19" r="3.4" class="f"/><path d="M5 19L14 6l9 13" stroke-width="3.4"/></svg>draw</button>
+        <button data-tab="size"><svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="6" cy="17" r="3.6" class="f"/><circle cx="18.5" cy="12" r="8" class="f"/></svg>size</button>
+        <button data-tab="colour"><svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="10" cy="12" r="7.4"/><circle cx="18" cy="12" r="7.4" class="f"/></svg>colour</button>
+        <button data-tab="style"><svg viewBox="0 0 28 24" aria-hidden="true"><rect x="3" y="4" width="22" height="16" rx="8"/><rect x="8" y="9" width="12" height="6" rx="3"/></svg>style</button>
+        <button id="ezall"><svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="5" cy="12" r="2.4" class="f"/><circle cx="14" cy="12" r="2.4" class="f"/><circle cx="23" cy="12" r="2.4" class="f"/></svg>all tools</button>
+      </nav>
+    </div>
+  </section>
+
+  <div id="ezbox" role="dialog" aria-modal="true" aria-label="save your logo" hidden><div>
+    <div class="ez-top"><h2>your logo</h2><button id="ezshut">close</button></div>
+    <img id="ezpic" alt="your logo">
+    <p id="eztell" aria-live="polite"></p>
+    <div class="ez-row pills" id="ezbg" role="group" aria-label="background"><button data-bare="0" aria-pressed="true">with paper</button><button data-bare="1" aria-pressed="false">no background</button></div>
+    <button id="ezkeep">save picture</button>
+    <div class="ez-also"><button id="ezvideo">video</button><button id="ezlink">copy link</button><button id="ezwall">on your wall</button><button id="ezother">files</button></div>
+  </div></div>
+
+  <div id="film" role="dialog" aria-modal="true" aria-label="how it works" hidden><div><video data-src="film/how.mp4" poster="film/how-start.webp" playsinline muted preload="none"></video><i id="filmbar"></i><button id="filmshut">try it</button></div></div>
 
   <p id="hint" aria-live="polite"></p>
 </main>
