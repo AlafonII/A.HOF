@@ -14,7 +14,7 @@ const IDEAS = [110, 79, 127, 63, 111, 69, 60, 23, 4, 166, 87, 157, 19, 81, 83, 3
 const SHOWS = [
   { at: [21, 6, 8, 23, 17], ink: 0 }, { at: [1, 3, 13, 22, 11], ink: 2 }, { at: [3, 1, 11, 13, 23, 21], ink: 1 },
 ];
-const INAPP = /Instagram|FBAN|FBAV|FB_IAB|Threads|Barcelona|musical_ly|Bytedance|TikTok|Snapchat|Pinterest|LinkedInApp/i.test(navigator.userAgent);
+const INAPP = /Instagram|FBAN|FBAV|FB_IAB|Threads|Barcelona|musical_ly|Bytedance|TikTok|Snapchat|Pinterest|LinkedInApp/i.test(navigator.userAgent), FRAMED = self !== top;
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* private window */ } return null; };
 
 export function simple(m) {
@@ -140,10 +140,10 @@ export function simple(m) {
   async function preview() { const n = (preview.n = (preview.n || 0) + 1), b = await picture(build(d), m.paintBoard, bare); if (n !== preview.n) return; pic = b; const r = new FileReader(); r.onload = () => { if (n === preview.n) $('#ezpic').src = r.result; }; r.readAsDataURL(b); $('#ezpic').classList.toggle('bare', bare); }
   function sheet(on) { $('#ezbox').hidden = !on; box.classList.toggle('saving', on); if (on) { S.rush = false; m.settle(); preview(); $('#ezkeep').focus({ focusVisible: false }); } else $('#ezsave').focus({ focusVisible: false }); }
   const say = (t) => { const p = $('#eztell'); p.textContent = t; };
-  const tell = () => say(INAPP ? 'press and hold the picture to save it' : matchMedia('(pointer: coarse)').matches ? 'or press and hold the picture' : '');
+  const tell = () => say(INAPP || FRAMED ? 'press and hold the picture to save it' : matchMedia('(pointer: coarse)').matches ? 'or press and hold the picture' : '');
   async function keep() {
-    if (!pic) return; const f = new File([pic], 'my-logo.png', { type: 'image/png' }), can = navigator.canShare?.({ files: [f] });
-    if (INAPP && !can) return say('press and hold the picture above to save it'); const said = await give(pic, 'png', 'my-logo'); if (said) say(said === 'again' ? 'tap once more' : said);
+    if (!pic) return; const f = new File([pic], 'my-logo.png', { type: 'image/png' }), can = !FRAMED && navigator.canShare?.({ files: [f] });
+    if ((INAPP || FRAMED) && !can) return say('press and hold the picture above to save it'); const said = await give(pic, 'png', 'my-logo'); if (said) say(said === 'again' ? 'tap once more' : said);
   }
   const film = (on) => { const f = $('#film'), v = f.querySelector('video'); if (on) { if (!v.src) v.src = v.dataset.src; f.hidden = false; v.currentTime = 0; v.play().catch(() => {}); $('#filmshut').focus({ focusVisible: false }); } else { v.pause(); f.hidden = true; store('ahof-film', '1'); fold(); } };
   const fold = () => { if (store('ahof-film') && !box.classList.contains('seen')) { box.classList.add('seen'); if (S.easy) m.refit(true); } };
@@ -168,7 +168,7 @@ export function simple(m) {
     $('#ezadd').onclick = () => change(() => { const used = new Set(d.shapes.map((s) => s.look.ink)), pal = SHEETS[d.sheet].inks, ink = pal.findIndex((_, i) => !used.has(i) && i !== 6); d = { ...d, shapes: [...d.shapes, { set: [], look: { ...shape().look, ink: Math.max(0, ink) } }], at: d.shapes.length }; });
     $('#ezless').onclick = () => grid(-1); $('#ezmore').onclick = () => grid(1); $('#ezundo').onclick = m.undo; $('#ezredo').onclick = m.redo; $('#ezidea').onclick = $('#ezidea2').onclick = idea; $('#ezempty').onclick = restart;
     $('#ezall').onclick = leave; $('#simple').onclick = () => { if (!enter(S.doc)) { shown = null; done(); m.hint('a fresh board. undo brings yours back', 4000); } };
-    $('#ezsave').onclick = () => { tell(); sheet(true); if (INAPP) try { history.replaceState(null, '', m.link(build(d))); } catch { /* fine without */ } }; // so "open in browser" takes the logo along $('#ezshut').onclick = () => sheet(false); $('#ezkeep').onclick = keep; $('#ezlink').onclick = async () => { const u = m.link(build(d)); try { await navigator.clipboard.writeText(u); say('link copied'); } catch { prompt('copy this link', u); } };
+    $('#ezsave').onclick = () => { tell(); sheet(true); if (INAPP && !FRAMED) try { history.replaceState(null, '', m.link(build(d))); } catch { /* fine without */ } }; /* "open in browser" takes the logo along */ $('#ezshut').onclick = () => sheet(false); $('#ezkeep').onclick = keep; $('#ezlink').onclick = async () => { const u = m.link(build(d)); try { await navigator.clipboard.writeText(u); say('link copied'); } catch { prompt('copy this link', u); } };
     $$('#ezbg button').forEach((b) => { b.onclick = () => { bare = !!+b.dataset.bare; $$('#ezbg button').forEach((q) => q.setAttribute('aria-pressed', q === b)); preview(); }; });
     $('#ezwall').onclick = () => { sheet(false); m.wall(); }; $('#ezvideo').onclick = () => { sheet(false); m.save('video'); }; $('#ezother').onclick = () => { sheet(false); m.formats(); };
     $('#ezbox').onclick = (e) => { if (e.target.id === 'ezbox') sheet(false); }; for (const b of $$('.how')) b.onclick = () => film(true); $('#filmshut').onclick = () => film(false); $('#film').onclick = (e) => { if (e.target.id === 'film') film(false); }; const v = $('#film video'), bar = $('#filmbar'); v.onended = () => film(false); v.onclick = () => (v.paused ? v.play() : v.pause()); v.ontimeupdate = () => bar.style.setProperty('--at', v.currentTime / (v.duration || 1)); v.onplay = v.onpause = () => $('#film').classList.toggle('paused', v.paused);
